@@ -15,15 +15,17 @@ import {
   BarChart3,
   Layers,
   Crown,
+  LogOut,
 } from 'lucide-react';
 import Uploader from '@/components/Uploader';
 import PostsList from '@/components/PostsList';
 import Analytics from '@/components/Analytics';
 import PremiumCard from '@/components/PremiumCard';
 import AccountSwitcher from '@/components/AccountSwitcher';
-import ThemeToggle from '@/components/ThemeToggle';
+import AuthScreen, { NewPasswordModal } from '@/components/AuthScreen';
 import InstallButton from '@/components/InstallButton';
 import { api, formatNum } from '@/lib/client';
+import { getBrowserSupabase } from '@/lib/supabaseBrowser';
 
 function hasActiveWork(posts) {
   const soon = Date.now() + 60 * 1000;
@@ -39,7 +41,30 @@ function hasScheduled(posts) {
   return posts.some((p) => p.status === 'queued');
 }
 
+/** Reads an error that Supabase puts in the link after email confirm / Google login. */
+function readAuthErrorFromUrl() {
+  try {
+    const hash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const query = new URLSearchParams(window.location.search);
+    const code = hash.get('error_code') || query.get('error_code') || '';
+    const desc = hash.get('error_description') || query.get('error_description') || '';
+    if (!code && !desc) return null;
+    window.history.replaceState({}, '', window.location.pathname);
+    if (/otp_expired/i.test(code) || /expired|invalid/i.test(desc)) {
+      return 'This email link has expired or was already used. Please sign in, or sign up again to get a new link.';
+    }
+    return desc.replace(/\+/g, ' ') || 'Login failed. Please try again.';
+  } catch {
+    return null;
+  }
+}
+
 export default function HomePage() {
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState(null);
+  const [authMessage, setAuthMessage] = useState(null);
+  const [recovery, setRecovery] = useState(false);
+
   const [loadingMe, setLoadingMe] = useState(true);
   const [me, setMe] = useState(null);
   const [banner, setBanner] = useState(null);
@@ -63,7 +88,18 @@ export default function HomePage() {
 
   const loadMe = useCallback(async () => {
     setLoadingMe(true);
-    const { ok, data } = await api('/api/me');
+    const { ok, status, data } = await api('/api/me');
+    if (status === 401 && data?.loginRequired) {
+      // Login expired – go back to the login page
+      try {
+        await getBrowserSupabase().auth.signOut();
+      } catch {}
+      setAuthUser(null);
+      setMe(null);
+      setPosts([]);
+      setLoadingMe(false);
+      return;
+    }
     if (ok && data.connected && data.account) {
       setMe(data);
       setPlan(data.plan || null);
@@ -88,7 +124,42 @@ export default function HomePage() {
     }
   }, [loadPosts]);
 
+  // Website login (email/password or Google)
   useEffect(() => {
+    const urlError = readAuthErrorFromUrl();
+    if (urlError) setAuthMessage({ type: 'error', text: urlError });
+
+    let supabase;
+    try {
+      supabase = getBrowserSupabase();
+    } catch (err) {
+      setAuthMessage({ type: 'error', text: err.message });
+      setAuthReady(true);
+      return undefined;
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      setAuthUser(data?.session?.user || null);
+      setAuthReady(true);
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') setRecovery(true);
+      if (event === 'SIGNED_OUT') {
+        setAuthUser(null);
+        return;
+      }
+      if (session?.user) {
+        setAuthUser((prev) => (prev?.id === session.user.id ? prev : session.user));
+      }
+    });
+    return () => sub?.subscription?.unsubscribe();
+  }, []);
+
+  const authUserId = authUser?.id || null;
+
+  useEffect(() => {
+    if (!authUserId) return;
     const params = new URLSearchParams(window.location.search);
     const err = params.get('error');
     const connected = params.get('connected');
@@ -99,8 +170,11 @@ export default function HomePage() {
       setBanner({ type: 'success', text: 'Instagram account connected successfully!' });
       window.history.replaceState({}, '', '/');
     }
+    if (window.location.hash.includes('access_token')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
     loadMe();
-  }, [loadMe]);
+  }, [authUserId, loadMe]);
 
   // Auto-poll: fast while publishing, slow while only scheduled reels wait
   useEffect(() => {
@@ -140,10 +214,35 @@ export default function HomePage() {
     await loadMe();
   }
 
+  async function signOut() {
+    await api('/api/auth/logout', { method: 'POST', body: JSON.stringify({ signout: true }) });
+    try {
+      await getBrowserSupabase().auth.signOut();
+    } catch {}
+    setMe(null);
+    setPosts([]);
+    setPlan(null);
+    setBanner(null);
+    setAuthUser(null);
+    setAuthMessage({ type: 'success', text: 'You have been logged out.' });
+  }
+
   async function disconnect(all) {
     await api('/api/auth/logout', { method: 'POST', body: JSON.stringify({ all: Boolean(all) }) });
     setBanner({ type: 'success', text: 'Instagram account disconnected.' });
     await loadMe();
+  }
+
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-zinc-950">
+        <Loader2 className="h-6 w-6 animate-spin text-pink-400" />
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return <AuthScreen initialMessage={authMessage} />;
   }
 
   const published = posts.filter((p) => p.status === 'published');
@@ -174,7 +273,6 @@ export default function HomePage() {
 
           <div className="flex shrink-0 items-center gap-1.5">
             <InstallButton />
-            <ThemeToggle />
             {account ? (
               <AccountSwitcher
                 account={account}
@@ -191,11 +289,32 @@ export default function HomePage() {
                 Connect
               </a>
             )}
+            <button
+              type="button"
+              onClick={signOut}
+              title={`Logout ${authUser.email || ''}`}
+              aria-label="Logout"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
           </div>
         </div>
       </header>
 
+      <NewPasswordModal
+        open={recovery}
+        onDone={(saved) => {
+          setRecovery(false);
+          if (saved) setBanner({ type: 'success', text: 'New password saved.' });
+        }}
+      />
+
       <main className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:py-8">
+        <p className="truncate text-xs text-zinc-500">
+          Logged in as <span className="font-semibold text-zinc-300">{authUser.email}</span>
+        </p>
         {banner && (
           <div
             className={`flex animate-fade-in items-start gap-2 rounded-xl border px-4 py-3 text-sm ${
