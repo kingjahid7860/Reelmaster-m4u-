@@ -62,6 +62,24 @@ export async function GET(req) {
         .limit(100),
     ]);
 
+    // Website users (email/password + Google) and their saved Instagram accounts
+    let authUsers = [];
+    try {
+      for (let page = 1; page <= 10; page++) {
+        const { data: uData, error: uErr } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
+        if (uErr) break;
+        const batch = uData?.users || [];
+        authUsers = authUsers.concat(batch);
+        if (batch.length < 1000) break;
+      }
+    } catch {
+      authUsers = [];
+    }
+    const { data: linkRows, error: linkErr } = await supabase
+      .from('user_instagram_accounts')
+      .select('user_id, ig_user_id');
+    const links = linkErr ? [] : linkRows || [];
+
     if (accRes.error) throw new Error(accRes.error.message);
     if (postRes.error) throw new Error(postRes.error.message);
 
@@ -71,7 +89,37 @@ export async function GET(req) {
     const now = new Date();
     const usernames = new Map(accounts.map((a) => [String(a.ig_user_id), a.ig_username]));
 
+    const premiumIds = new Set(
+      accounts.filter((a) => a.premium_until && new Date(a.premium_until) > now).map((a) => String(a.ig_user_id))
+    );
+    const postCounts = new Map();
+    for (const p of posts) postCounts.set(String(p.ig_user_id), (postCounts.get(String(p.ig_user_id)) || 0) + 1);
+
+    const users = authUsers
+      .map((u) => {
+        const igIds = links.filter((l) => l.user_id === u.id).map((l) => String(l.ig_user_id));
+        const providers = [
+          ...new Set([
+            ...(u.app_metadata?.providers || []),
+            ...(u.identities || []).map((i) => i.provider),
+          ]),
+        ];
+        return {
+          id: u.id,
+          email: u.email || '',
+          providers: providers.length ? providers : ['email'],
+          confirmed: Boolean(u.email_confirmed_at || u.confirmed_at),
+          created_at: u.created_at,
+          last_sign_in_at: u.last_sign_in_at || null,
+          instagram: igIds.map((id) => usernames.get(id) || id),
+          premium: igIds.some((id) => premiumIds.has(id)),
+          recentReels: igIds.reduce((sum, id) => sum + (postCounts.get(id) || 0), 0),
+        };
+      })
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
     const stats = {
+      totalUsers: users.length,
       totalAccounts: accounts.length,
       premiumAccounts: accounts.filter((a) => a.premium_until && new Date(a.premium_until) > now).length,
       totalPosts: posts.length,
@@ -86,6 +134,7 @@ export async function GET(req) {
 
     return NextResponse.json({
       stats,
+      users,
       accounts,
       posts: posts.map((p) => ({ ...p, ig_username: usernames.get(String(p.ig_user_id)) || null })),
       payments: payments.map((p) => ({ ...p, ig_username: usernames.get(String(p.ig_user_id)) || null })),
