@@ -1,154 +1,107 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { getSupabaseAdmin } from '@/lib/supabase';
-import {
-  createReelContainer,
-  checkContainerStatus,
-  publishReelContainer,
-  fetchMediaPermalink,
-} from '@/lib/meta';
+import { supabaseAdmin } from '@/lib/supabase';
+import { publishReelToInstagram } from '@/lib/meta';
 
-export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+const MAX_STORAGE_BYTES = 900 * 1024 * 1024; // 900 MB
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function getBucketUsageBytes() {
+  const { data } = await supabaseAdmin.storage
+    .from('reels')
+    .list('', { limit: 1000 });
 
-export async function POST(req) {
-  const supabase = getSupabaseAdmin();
+  if (!data) return 0;
+  return data.reduce((sum, item) => sum + (item.metadata?.size || 0), 0);
+}
+
+export async function POST(request) {
+  let storagePathToDelete = null;
 
   try {
-    const cookieStore = cookies();
-    const igUserId = cookieStore.get('rm_ig_user_id')?.value;
+    const cookieStore = await cookies();
+    const igUserId = cookieStore.get('ig_user_id')?.value;
 
     if (!igUserId) {
+      return NextResponse.json({ error: 'Please connect Instagram first' }, { status: 401 });
+    }
+
+    const body = await request.json();
+    const { videoUrl, storagePath, caption = '', fileSize = 0 } = body;
+
+    if (!videoUrl || !storagePath) {
+      return NextResponse.json({ error: 'videoUrl and storagePath are required' }, { status: 400 });
+    }
+
+    storagePathToDelete = storagePath;
+
+    // 900 MB गार्डरेल चेक
+    const currentUsed = await getBucketUsageBytes();
+    if (currentUsed + fileSize > MAX_STORAGE_BYTES) {
       return NextResponse.json(
-        { error: 'Please connect your Instagram account first.' },
-        { status: 401 }
+        {
+          error: 'Storage limit reached (900 MB). Queue paused until space frees up.',
+          code: 'STORAGE_FULL',
+        },
+        { status: 429 }
       );
     }
 
-    const body = await req.json();
-    const videoUrl = (body.videoUrl || '').trim();
-    const caption = (body.caption || '').trim();
-
-    if (!videoUrl || !/^https?:\/\//i.test(videoUrl)) {
-      return NextResponse.json(
-        { error: 'Please provide a valid public HTTPS video URL.' },
-        { status: 400 }
-      );
-    }
-
-    const { data: account, error: accErr } = await supabase
+    // यूज़र का एक्सेस टोकन लाएँ
+    const { data: account, error: accErr } = await supabaseAdmin
       .from('instagram_accounts')
-      .select('id, ig_user_id, access_token')
+      .select('ig_user_id, access_token')
       .eq('ig_user_id', igUserId)
-      .maybeSingle();
+      .single();
 
-    if (accErr || !account) {
-      return NextResponse.json(
-        { error: 'Connected Instagram account not found. Please reconnect.' },
-        { status: 401 }
-      );
+    if (accErr || !account?.access_token) {
+      return NextResponse.json({ error: 'Instagram account not found' }, { status: 401 });
     }
 
-    // 1. Create Reel container on Instagram
-    const creationId = await createReelContainer({
+    // Instagram पर रील पब्लिश करें
+    const publishResult = await publishReelToInstagram({
       igUserId: account.ig_user_id,
       accessToken: account.access_token,
       videoUrl,
       caption,
     });
 
-    // 2. Save initial row in Supabase
-    const { data: postRow, error: insertErr } = await supabase
+    // 7 दिन बाद की एक्सपायरी तारीख
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+    // डेटाबेस में सिर्फ लिंक और जरूरी डेटा सेव करें
+    const { data: savedPost, error: insertErr } = await supabaseAdmin
       .from('posts')
       .insert({
-        user_id: account.ig_user_id,
-        ig_account_id: account.id,
-        creation_id: creationId,
+        ig_user_id: account.ig_user_id,
         caption,
-        video_url: videoUrl,
-        status: 'processing',
+        ig_media_id: publishResult.mediaId || null,
+        permalink: publishResult.permalink || null,
+        status: 'published',
+        expires_at: expiresAt,
       })
-      .select()
+      .select('id, caption, ig_media_id, permalink, status, created_at, expires_at')
       .single();
 
     if (insertErr) {
-      throw new Error(insertErr.message);
+      return NextResponse.json({ error: insertErr.message }, { status: 500 });
     }
 
-    // 3. Poll status (up to ~40 seconds)
-    let ready = false;
-    let lastStatus = 'IN_PROGRESS';
-
-    for (let attempt = 0; attempt < 8; attempt++) {
-      await sleep(5000);
-      const statusData = await checkContainerStatus({
-        creationId,
-        accessToken: account.access_token,
-      });
-      lastStatus = statusData.status_code || lastStatus;
-
-      if (lastStatus === 'FINISHED') {
-        ready = true;
-        break;
-      }
-
-      if (lastStatus === 'ERROR' || lastStatus === 'EXPIRED') {
-        const msg = statusData.status || `Instagram processing failed (${lastStatus}).`;
-        await supabase
-          .from('posts')
-          .update({ status: 'failed', error_message: msg })
-          .eq('id', postRow.id);
-
-        return NextResponse.json({ error: msg, postId: postRow.id }, { status: 400 });
-      }
-    }
-
-    if (!ready) {
-      return NextResponse.json({
-        status: 'processing',
-        message: 'Video is still processing on Instagram. Refresh in a moment.',
-        post: postRow,
-      });
-    }
-
-    // 4. Publish the Reel
-    const mediaId = await publishReelContainer({
-      igUserId: account.ig_user_id,
-      accessToken: account.access_token,
-      creationId,
-    });
-
-    // 5. Fetch live Reel permalink
-    const permalink = await fetchMediaPermalink({
-      mediaId,
-      accessToken: account.access_token,
-    });
-
-    // 6. Update Supabase row
-    const { data: updatedPost, error: updateErr } = await supabase
-      .from('posts')
-      .update({
-        media_id: mediaId,
-        permalink,
-        status: 'published',
-        error_message: null,
-        last_synced_at: new Date().toISOString(),
-      })
-      .eq('id', postRow.id)
-      .select()
-      .single();
-
-    if (updateErr) {
-      throw new Error(updateErr.message);
-    }
+    // रील पब्लिश होते ही Supabase Storage से वीडियो तुरंत डिलीट करें
+    await supabaseAdmin.storage.from('reels').remove([storagePath]);
+    storagePathToDelete = null;
 
     return NextResponse.json({
-      status: 'published',
-      post: updatedPost,
+      success: true,
+      post: savedPost,
     });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    // अगर पब्लिश फेल हो जाए तब भी स्टोरेज साफ रखें ताकि जगह न भरे
+    if (storagePathToDelete) {
+      await supabaseAdmin.storage.from('reels').remove([storagePathToDelete]);
+    }
+    return NextResponse.json(
+      { error: err.message || 'Failed to publish reel' },
+      { status: 500 }
+    );
   }
 }
