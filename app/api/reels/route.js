@@ -1,132 +1,64 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { getSupabaseAdmin } from '@/lib/supabase';
-import {
-  checkContainerStatus,
-  publishReelContainer,
-  fetchMediaPermalink,
-  fetchMediaStats,
-} from '@/lib/meta';
+import { supabaseAdmin } from '@/lib/supabase';
 
-export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+const MAX_STORAGE_BYTES = 900 * 1024 * 1024; // 900 MB guardrail
 
-export async function GET(req) {
+async function getBucketUsageBytes() {
+  const { data, error } = await supabaseAdmin.storage
+    .from('reels')
+    .list('', { limit: 1000, sortBy: { column: 'created_at', order: 'asc' } });
+
+  if (error || !data) return 0;
+
+  let total = 0;
+  for (const item of data) {
+    if (item.metadata && typeof item.metadata.size === 'number') {
+      total += item.metadata.size;
+    }
+  }
+  return total;
+}
+
+export async function GET() {
   try {
-    const cookieStore = cookies();
-    const igUserId = cookieStore.get('rm_ig_user_id')?.value;
+    const cookieStore = await cookies();
+    const igUserId = cookieStore.get('ig_user_id')?.value;
 
     if (!igUserId) {
-      return NextResponse.json({ posts: [] });
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }
 
-    const { searchParams } = new URL(req.url);
-    const shouldSync = searchParams.get('sync') === '1';
-
-    const supabase = getSupabaseAdmin();
-    const { data: account } = await supabase
-      .from('instagram_accounts')
-      .select('id, ig_user_id, access_token')
-      .eq('ig_user_id', igUserId)
-      .maybeSingle();
-
-    if (!account) {
-      return NextResponse.json({ posts: [] });
-    }
-
-    const { data: posts, error } = await supabase
+    // 7 दिन से पुराने लिंक अपने आप डिलीट करें
+    const nowIso = new Date().toISOString();
+    await supabaseAdmin
       .from('posts')
-      .select('*')
-      .eq('user_id', igUserId)
+      .delete()
+      .lt('expires_at', nowIso);
+
+    // अभी यूज़र के एक्टिव लिंक लाएँ
+    const { data: posts, error } = await supabaseAdmin
+      .from('posts')
+      .select('id, caption, ig_media_id, permalink, status, created_at, expires_at')
+      .eq('ig_user_id', igUserId)
       .order('created_at', { ascending: false });
 
     if (error) {
-      throw new Error(error.message);
+      return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    if (!shouldSync || !posts?.length) {
-      return NextResponse.json({ posts: posts || [] });
-    }
+    const usedBytes = await getBucketUsageBytes();
 
-    const updatedPosts = [];
-
-    for (const post of posts) {
-      if (post.status === 'processing' && post.creation_id) {
-        try {
-          const statusData = await checkContainerStatus({
-            creationId: post.creation_id,
-            accessToken: account.access_token,
-          });
-
-          if (statusData.status_code === 'FINISHED') {
-            const mediaId = await publishReelContainer({
-              igUserId: account.ig_user_id,
-              accessToken: account.access_token,
-              creationId: post.creation_id,
-            });
-            const permalink = await fetchMediaPermalink({
-              mediaId,
-              accessToken: account.access_token,
-            });
-            const stats = await fetchMediaStats({
-              mediaId,
-              accessToken: account.access_token,
-            });
-
-            const { data: updated } = await supabase
-              .from('posts')
-              .update({
-                media_id: mediaId,
-                permalink,
-                status: 'published',
-                views_count: stats.views,
-                likes_count: stats.likes,
-                comments_count: stats.comments,
-                last_synced_at: new Date().toISOString(),
-              })
-              .eq('id', post.id)
-              .select()
-              .single();
-
-            updatedPosts.push(updated || post);
-            continue;
-          }
-        } catch {
-          // Keep existing row if retry fails
-        }
-      }
-
-      if (post.status === 'published' && post.media_id) {
-        try {
-          const stats = await fetchMediaStats({
-            mediaId: post.media_id,
-            accessToken: account.access_token,
-          });
-
-          const { data: updated } = await supabase
-            .from('posts')
-            .update({
-              views_count: stats.views,
-              likes_count: stats.likes,
-              comments_count: stats.comments,
-              last_synced_at: new Date().toISOString(),
-            })
-            .eq('id', post.id)
-            .select()
-            .single();
-
-          updatedPosts.push(updated || post);
-          continue;
-        } catch {
-          // Keep existing row on transient error
-        }
-      }
-
-      updatedPosts.push(post);
-    }
-
-    return NextResponse.json({ posts: updatedPosts });
+    return NextResponse.json({
+      posts: posts || [],
+      storage: {
+        usedBytes,
+        usedMB: Number((usedBytes / (1024 * 1024)).toFixed(2)),
+        limitMB: 900,
+        isFull: usedBytes >= MAX_STORAGE_BYTES,
+      },
+    });
   } catch (err) {
-    return NextResponse.json({ error: err.message, posts: [] }, { status: 500 });
+    return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
   }
 }
