@@ -15,14 +15,17 @@ import {
   Heart,
   MessageCircle,
   LogOut,
-  ShieldCheck,
   AlertCircle,
   Loader2,
+  Film,
 } from 'lucide-react';
+import { getSupabasePublic } from '@/lib/supabase';
 
-function createEmptyItem() {
+function createEmptyUrlItem() {
   return {
     id: crypto.randomUUID(),
+    file: null,
+    fileName: '',
     videoUrl: '',
     caption: '',
     status: 'idle',
@@ -36,7 +39,7 @@ export default function HomePage() {
   const [account, setAccount] = useState(null);
   const [banner, setBanner] = useState(null);
 
-  const [queue, setQueue] = useState([createEmptyItem()]);
+  const [queue, setQueue] = useState([]);
   const [publishing, setPublishing] = useState(false);
 
   const [posts, setPosts] = useState([]);
@@ -71,7 +74,7 @@ export default function HomePage() {
         setPosts(data.posts);
       }
     } catch {
-      // Ignore transient fetch error
+      // Ignore transient error
     } finally {
       if (sync) setSyncing(false);
     }
@@ -93,22 +96,73 @@ export default function HomePage() {
     loadAccount();
   }, []);
 
-  function addRow() {
-    setQueue((prev) => [...prev, createEmptyItem()]);
+  function handleGallerySelect(e) {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+
+    const newItems = files.map((file) => ({
+      id: crypto.randomUUID(),
+      file,
+      fileName: file.name,
+      videoUrl: '',
+      caption: '',
+      status: 'idle',
+      error: '',
+      permalink: '',
+    }));
+
+    setQueue((prev) => [...prev, ...newItems]);
+    e.target.value = '';
+  }
+
+  function addUrlRow() {
+    setQueue((prev) => [...prev, createEmptyUrlItem()]);
   }
 
   function removeRow(id) {
-    setQueue((prev) => (prev.length === 1 ? [createEmptyItem()] : prev.filter((i) => i.id !== id)));
+    setQueue((prev) => prev.filter((i) => i.id !== id));
   }
 
   function updateRow(id, field, value) {
     setQueue((prev) => prev.map((item) => (item.id === id ? { ...item, [field]: value } : item)));
   }
 
+  async function uploadFileToSupabase(file) {
+    const supabase = getSupabasePublic();
+    const ext = (file.name.split('.').pop() || 'mp4').replace(/[^a-zA-Z0-9]/g, '');
+    const filePath = `${account?.ig_user_id || 'user'}/${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 8)}.${ext}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('reels')
+      .upload(filePath, file, {
+        cacheControl: '3600',
+        upsert: false,
+        contentType: file.type || 'video/mp4',
+      });
+
+    if (uploadError) {
+      throw new Error(
+        uploadError.message || 'Video upload failed. Check Supabase "reels" bucket.'
+      );
+    }
+
+    const { data } = supabase.storage.from('reels').getPublicUrl(filePath);
+    if (!data?.publicUrl) {
+      throw new Error('Could not generate public video URL.');
+    }
+
+    return data.publicUrl;
+  }
+
   async function handlePublishAll() {
-    const validItems = queue.filter((i) => i.videoUrl.trim());
+    const validItems = queue.filter((i) => i.file || i.videoUrl.trim());
     if (!validItems.length) {
-      setBanner({ type: 'error', text: 'Please enter at least one public HTTPS video URL.' });
+      setBanner({
+        type: 'error',
+        text: 'Select videos from your gallery or add a video URL first.',
+      });
       return;
     }
 
@@ -116,16 +170,26 @@ export default function HomePage() {
     setBanner(null);
 
     for (const item of validItems) {
-      setQueue((prev) =>
-        prev.map((q) => (q.id === item.id ? { ...q, status: 'publishing', error: '' } : q))
-      );
-
       try {
+        let finalVideoUrl = item.videoUrl.trim();
+
+        if (item.file && !finalVideoUrl) {
+          setQueue((prev) =>
+            prev.map((q) => (q.id === item.id ? { ...q, status: 'uploading', error: '' } : q))
+          );
+          finalVideoUrl = await uploadFileToSupabase(item.file);
+          updateRow(item.id, 'videoUrl', finalVideoUrl);
+        }
+
+        setQueue((prev) =>
+          prev.map((q) => (q.id === item.id ? { ...q, status: 'publishing', error: '' } : q))
+        );
+
         const res = await fetch('/api/reels/publish', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            videoUrl: item.videoUrl.trim(),
+            videoUrl: finalVideoUrl,
             caption: item.caption.trim(),
           }),
         });
@@ -204,14 +268,6 @@ export default function HomePage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <Link
-              href="/admin"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Admin
-            </Link>
-
             {account ? (
               <button
                 onClick={handleDisconnect}
@@ -260,9 +316,9 @@ export default function HomePage() {
               Connect Instagram in One Click
             </h2>
             <p className="mx-auto mt-2 max-w-md text-sm text-zinc-400">
-              Upload multiple Reels with custom captions, get every published Reel link
-              automatically, and track views, likes & comments only for Reels uploaded
-              through Reelmaster m4u.
+              Upload multiple Reels directly from your gallery with custom captions, get
+              every published Reel link automatically, and track views, likes & comments
+              only for Reels uploaded through Reelmaster m4u.
             </p>
             <a
               href="/api/auth/instagram"
@@ -300,111 +356,140 @@ export default function HomePage() {
                 <div>
                   <h2 className="text-lg font-semibold">Bulk Reels Uploader</h2>
                   <p className="text-xs text-zinc-400">
-                    Add public HTTPS MP4 video URLs with a custom caption for each Reel.
+                    Select multiple videos from your phone gallery or paste public MP4 URLs.
                   </p>
                 </div>
-                <button
-                  onClick={addRow}
-                  disabled={publishing}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium hover:bg-zinc-700 disabled:opacity-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add Video
-                </button>
-              </div>
-
-              <div className="space-y-3">
-                {queue.map((item, idx) => (
-                  <div
-                    key={item.id}
-                    className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4"
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-pink-500/20 px-3 py-1.5 text-xs font-medium text-pink-300 ring-1 ring-pink-500/40 hover:bg-pink-500/30">
+                    <Film className="h-3.5 w-3.5" />
+                    Select From Gallery
+                    <input
+                      type="file"
+                      accept="video/mp4,video/quicktime,video/*"
+                      multiple
+                      disabled={publishing}
+                      onChange={handleGallerySelect}
+                      className="hidden"
+                    />
+                  </label>
+                  <button
+                    onClick={addUrlRow}
+                    disabled={publishing}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium hover:bg-zinc-700 disabled:opacity-50"
                   >
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="text-xs font-medium text-zinc-400">
-                        Reel #{idx + 1}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {item.status !== 'idle' && (
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                              item.status === 'published'
-                                ? 'bg-emerald-500/15 text-emerald-300'
-                                : item.status === 'failed'
-                                ? 'bg-red-500/15 text-red-300'
-                                : 'bg-amber-500/15 text-amber-300'
-                            }`}
+                    <Plus className="h-3.5 w-3.5" />
+                    Add URL
+                  </button>
+                </div>
+              </div>
+
+              {queue.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-xs text-zinc-500">
+                  Tap <strong>Select From Gallery</strong> to choose multiple Reel videos at once.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {queue.map((item, idx) => (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-zinc-800 bg-zinc-950/80 p-4"
+                    >
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="truncate text-xs font-medium text-zinc-300">
+                          Reel #{idx + 1} {item.fileName ? `— ${item.fileName}` : ''}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {item.status !== 'idle' && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                item.status === 'published'
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : item.status === 'failed'
+                                  ? 'bg-red-500/15 text-red-300'
+                                  : 'bg-amber-500/15 text-amber-300'
+                              }`}
+                            >
+                              {item.status}
+                            </span>
+                          )}
+                          <button
+                            onClick={() => removeRow(item.id)}
+                            disabled={publishing}
+                            className="text-zinc-500 hover:text-red-400 disabled:opacity-50"
                           >
-                            {item.status}
-                          </span>
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 md:grid-cols-2">
+                        {item.file ? (
+                          <div className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-300">
+                            <Film className="h-4 w-4 shrink-0 text-pink-400" />
+                            <span className="truncate">{item.fileName}</span>
+                          </div>
+                        ) : (
+                          <input
+                            type="url"
+                            value={item.videoUrl}
+                            onChange={(e) => updateRow(item.id, 'videoUrl', e.target.value)}
+                            placeholder="https://example.com/reel-video.mp4"
+                            className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-pink-500"
+                          />
                         )}
-                        <button
-                          onClick={() => removeRow(item.id)}
-                          disabled={publishing}
-                          className="text-zinc-500 hover:text-red-400 disabled:opacity-50"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
+                        <input
+                          type="text"
+                          value={item.caption}
+                          onChange={(e) => updateRow(item.id, 'caption', e.target.value)}
+                          placeholder="Write your caption & #hashtags..."
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-pink-500"
+                        />
                       </div>
+
+                      {item.error && (
+                        <p className="mt-2 text-xs text-red-400">{item.error}</p>
+                      )}
+
+                      {item.permalink && (
+                        <div className="mt-2 flex items-center gap-2 text-xs text-emerald-400">
+                          <a
+                            href={item.permalink}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 underline"
+                          >
+                            {item.permalink}
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                          <button
+                            onClick={() => copyText(item.id, item.permalink)}
+                            className="rounded border border-zinc-700 px-1.5 py-0.5 text-zinc-200 hover:bg-zinc-800"
+                          >
+                            {copiedKey === item.id ? 'Copied' : 'Copy'}
+                          </button>
+                        </div>
+                      )}
                     </div>
+                  ))}
+                </div>
+              )}
 
-                    <div className="grid gap-3 md:grid-cols-2">
-                      <input
-                        type="url"
-                        value={item.videoUrl}
-                        onChange={(e) => updateRow(item.id, 'videoUrl', e.target.value)}
-                        placeholder="https://example.com/reel-video.mp4"
-                        className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-pink-500"
-                      />
-                      <input
-                        type="text"
-                        value={item.caption}
-                        onChange={(e) => updateRow(item.id, 'caption', e.target.value)}
-                        placeholder="Write your caption & #hashtags..."
-                        className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-pink-500"
-                      />
-                    </div>
-
-                    {item.error && (
-                      <p className="mt-2 text-xs text-red-400">{item.error}</p>
+              {queue.length > 0 && (
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                  <button
+                    onClick={handlePublishAll}
+                    disabled={publishing}
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-pink-500 to-orange-400 px-5 py-2.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60"
+                  >
+                    {publishing ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Upload className="h-4 w-4" />
                     )}
-
-                    {item.permalink && (
-                      <div className="mt-2 flex items-center gap-2 text-xs text-emerald-400">
-                        <a
-                          href={item.permalink}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 underline"
-                        >
-                          {item.permalink}
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                        <button
-                          onClick={() => copyText(item.id, item.permalink)}
-                          className="rounded border border-zinc-700 px-1.5 py-0.5 text-zinc-200 hover:bg-zinc-800"
-                        >
-                          {copiedKey === item.id ? 'Copied' : 'Copy'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center gap-3">
-                <button
-                  onClick={handlePublishAll}
-                  disabled={publishing}
-                  className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-pink-500 to-orange-400 px-5 py-2.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60"
-                >
-                  {publishing ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Upload className="h-4 w-4" />
-                  )}
-                  {publishing ? 'Publishing Reels...' : 'Publish All Reels'}
-                </button>
-              </div>
+                    {publishing ? 'Uploading & Publishing...' : 'Publish All Reels'}
+                  </button>
+                </div>
+              )}
             </section>
 
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
@@ -525,9 +610,6 @@ export default function HomePage() {
           </Link>
           <Link href="/data-deletion" className="hover:text-zinc-300">
             Data Deletion
-          </Link>
-          <Link href="/admin" className="hover:text-zinc-300">
-            Admin Panel
           </Link>
         </div>
       </footer>
