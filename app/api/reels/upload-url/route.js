@@ -1,0 +1,74 @@
+import { NextResponse } from 'next/server';
+import { requireAccount, readJson } from '@/lib/auth';
+import { getPlanInfo, getStorageUsage, MAX_UPLOAD_MB } from '@/lib/plan';
+
+export const dynamic = 'force-dynamic';
+
+// Creates a one-time signed upload URL so the browser can upload the video
+// straight to Supabase Storage without needing public write access.
+export async function POST(request) {
+  try {
+    const { account, supabase, errorResponse } = await requireAccount();
+    if (errorResponse) return errorResponse;
+
+    const { fileName = 'reel.mp4', fileSize = 0 } = await readJson(request);
+    const size = Number(fileSize) || 0;
+
+    if (size > MAX_UPLOAD_MB * 1024 * 1024) {
+      return NextResponse.json(
+        {
+          error: `Video is ${(size / 1024 / 1024).toFixed(1)} MB. Maximum allowed is ${MAX_UPLOAD_MB} MB per video.`,
+          code: 'FILE_TOO_LARGE',
+        },
+        { status: 413 }
+      );
+    }
+
+    const plan = await getPlanInfo(supabase, account);
+    if (!plan.premium && plan.remainingToday <= 0) {
+      return NextResponse.json(
+        {
+          error: `Free plan limit reached (${plan.dailyLimit} reels/day). Upgrade to Premium for unlimited reels.`,
+          code: 'DAILY_LIMIT',
+        },
+        { status: 402 }
+      );
+    }
+
+    const storage = await getStorageUsage(supabase);
+    if (storage.usedBytes + size > storage.limitBytes) {
+      return NextResponse.json(
+        {
+          error: `Storage is full (${storage.limitMB} MB). Waiting for published videos to be removed.`,
+          code: 'STORAGE_FULL',
+        },
+        { status: 429 }
+      );
+    }
+
+    const ext = (String(fileName).split('.').pop() || 'mp4').replace(/[^a-zA-Z0-9]/g, '').slice(0, 5) || 'mp4';
+    const path = `${account.ig_user_id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext.toLowerCase()}`;
+
+    const { data, error } = await supabase.storage.from('reels').createSignedUploadUrl(path);
+    if (error || !data?.signedUrl) {
+      return NextResponse.json(
+        {
+          error:
+            (error?.message || 'Could not create upload URL.') +
+            ' Check that the "reels" storage bucket exists (run supabase/schema.sql).',
+        },
+        { status: 500 }
+      );
+    }
+
+    const { data: pub } = supabase.storage.from('reels').getPublicUrl(path);
+
+    return NextResponse.json({
+      signedUrl: data.signedUrl,
+      path,
+      publicUrl: pub.publicUrl,
+    });
+  } catch (err) {
+    return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
+  }
+}
