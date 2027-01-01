@@ -1,68 +1,54 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { getSupabaseAdmin } from '@/lib/supabase';
+import { requireAccount } from '@/lib/auth';
+import { getPlanInfo, getStorageUsage } from '@/lib/plan';
 
 export const dynamic = 'force-dynamic';
 
-const MAX_STORAGE_BYTES = 900 * 1024 * 1024; // 900 MB guardrail
-
-async function getBucketUsageBytes(supabase) {
-  const { data, error } = await supabase.storage
-    .from('reels')
-    .list('', { limit: 1000, sortBy: { column: 'created_at', order: 'asc' } });
-
-  if (error || !data) return 0;
-
-  let total = 0;
-  for (const item of data) {
-    if (item.metadata && typeof item.metadata.size === 'number') {
-      total += item.metadata.size;
-    }
-  }
-  return total;
-}
+const POST_FIELDS =
+  'id, caption, status, scheduled_at, ig_media_id, permalink, thumbnail_url, views_count, likes_count, comments_count, shares_count, saves_count, reach_count, error_message, storage_path, storage_deleted, video_url, published_at, last_synced_at, created_at, expires_at';
 
 export async function GET() {
   try {
-    const cookieStore = cookies();
-    const igUserId = cookieStore.get('rm_ig_user_id')?.value;
+    const { account, supabase, errorResponse } = await requireAccount();
+    if (errorResponse) return errorResponse;
 
-    if (!igUserId) {
-      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
-    }
+    // Remove links older than 7 days
+    await supabase
+      .from('posts')
+      .delete()
+      .eq('ig_user_id', account.ig_user_id)
+      .eq('status', 'published')
+      .lt('expires_at', new Date().toISOString());
 
-    const supabase = getSupabaseAdmin();
-
-    // 7 दिन से पुराने लिंक अपने आप डिलीट करें
-    const nowIso = new Date().toISOString();
-    await supabase.from('posts').delete().lt('expires_at', nowIso);
-
-    // अभी यूज़र के एक्टिव लिंक लाएँ
     const { data: posts, error } = await supabase
       .from('posts')
-      .select('id, caption, ig_media_id, permalink, status, created_at, expires_at')
-      .eq('ig_user_id', igUserId)
-      .order('created_at', { ascending: false });
+      .select(POST_FIELDS)
+      .eq('ig_user_id', account.ig_user_id)
+      .neq('status', 'cancelled')
+      .order('created_at', { ascending: false })
+      .limit(500);
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    const usedBytes = await getBucketUsageBytes(supabase);
+    const [storage, plan] = await Promise.all([
+      getStorageUsage(supabase),
+      getPlanInfo(supabase, account),
+    ]);
 
     return NextResponse.json({
-      posts: posts || [],
-      storage: {
-        usedBytes,
-        usedMB: Number((usedBytes / (1024 * 1024)).toFixed(2)),
-        limitMB: 900,
-        isFull: usedBytes >= MAX_STORAGE_BYTES,
-      },
+      posts: (posts || []).map((p) => ({
+        ...p,
+        can_retry:
+          p.status === 'failed' && (Boolean(p.video_url) && (!p.storage_path || !p.storage_deleted)),
+        storage_path: undefined,
+        video_url: undefined,
+      })),
+      storage,
+      plan,
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: err.message || 'Server error' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
   }
 }
