@@ -125,7 +125,28 @@ export default function AdminPage() {
               </button>
             </div>
 
-            <section className="grid gap-3 sm:grid-cols-5">
+            <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <p className="text-xs text-zinc-400">Premium users</p>
+                <p className="mt-1 text-xl font-bold text-amber-300">{data.stats.premiumAccounts}</p>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <p className="text-xs text-zinc-400">In queue</p>
+                <p className="mt-1 text-xl font-bold">{data.stats.queuedPosts}</p>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <p className="text-xs text-zinc-400">Failed</p>
+                <p className="mt-1 text-xl font-bold text-red-400">{data.stats.failedPosts}</p>
+              </div>
+              <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+                <p className="text-xs text-zinc-400">Revenue</p>
+                <p className="mt-1 text-xl font-bold text-emerald-400">
+                  ₹{Number(data.stats.revenueInr || 0).toLocaleString()}
+                </p>
+              </div>
+            </section>
+
+            <section className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
                 <p className="flex items-center gap-1.5 text-xs text-zinc-400">
                   <Users className="h-3.5 w-3.5" /> Accounts
@@ -175,6 +196,7 @@ export default function AdminPage() {
                       <th className="py-2 pr-4">Username</th>
                       <th className="py-2 pr-4">IG User ID</th>
                       <th className="py-2 pr-4">Token Expiry</th>
+                      <th className="py-2 pr-4">Plan</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/60">
@@ -189,11 +211,20 @@ export default function AdminPage() {
                             ? new Date(acc.token_expires_at).toLocaleDateString()
                             : '—'}
                         </td>
+                        <td className="py-2.5 pr-4">
+                          {acc.premium_until && new Date(acc.premium_until) > new Date() ? (
+                            <span className="text-amber-300">
+                              Premium till {new Date(acc.premium_until).toLocaleDateString()}
+                            </span>
+                          ) : (
+                            <span className="text-zinc-500">Free</span>
+                          )}
+                        </td>
                       </tr>
                     ))}
                     {data.accounts.length === 0 && (
                       <tr>
-                        <td colSpan={3} className="py-6 text-center text-zinc-500">
+                        <td colSpan={4} className="py-6 text-center text-zinc-500">
                           No accounts connected yet.
                         </td>
                       </tr>
@@ -215,7 +246,8 @@ export default function AdminPage() {
                       <p className="truncate text-xs font-medium text-zinc-200">
                         {post.caption || '(No caption)'}
                       </p>
-                      <div className="mt-1 flex items-center gap-3 text-[11px] text-zinc-500">
+                      <div className="mt-1 flex flex-wrap items-center gap-3 text-[11px] text-zinc-500">
+                        {post.ig_username && <span className="text-pink-400">@{post.ig_username}</span>}
                         <span>Status: {post.status}</span>
                         <span>Views: {Number(post.views_count || 0).toLocaleString()}</span>
                         <span>Likes: {Number(post.likes_count || 0).toLocaleString()}</span>
@@ -223,6 +255,9 @@ export default function AdminPage() {
                           Comments: {Number(post.comments_count || 0).toLocaleString()}
                         </span>
                       </div>
+                      {post.status === 'failed' && post.error_message && (
+                        <p className="mt-1 text-[11px] text-red-400">{post.error_message}</p>
+                      )}
                     </div>
                     {post.permalink && (
                       <a
