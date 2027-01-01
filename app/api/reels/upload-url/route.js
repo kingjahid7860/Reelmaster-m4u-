@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAccount, readJson } from '@/lib/auth';
-import { getPlanInfo, getStorageUsage, MAX_UPLOAD_MB } from '@/lib/plan';
+import { getPlanInfo, getStorageUsage } from '@/lib/plan';
+import { getSettings } from '@/lib/settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +14,7 @@ export async function POST(request) {
 
     const { fileName = 'reel.mp4', fileSize = 0 } = await readJson(request);
     const size = Number(fileSize) || 0;
+    const { max_upload_mb: MAX_UPLOAD_MB } = await getSettings(supabase);
 
     if (size > MAX_UPLOAD_MB * 1024 * 1024) {
       return NextResponse.json(
