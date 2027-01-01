@@ -18,14 +18,19 @@ import {
   AlertCircle,
   Loader2,
   Film,
+  Share2,
 } from 'lucide-react';
 import { getSupabasePublic } from '@/lib/supabase';
+
+const MAX_BATCH_SIZE = 50;
 
 function createEmptyUrlItem() {
   return {
     id: crypto.randomUUID(),
     file: null,
     fileName: '',
+    fileSize: 0,
+    storagePath: '',
     videoUrl: '',
     caption: '',
     status: 'idle',
@@ -43,8 +48,10 @@ export default function HomePage() {
   const [publishing, setPublishing] = useState(false);
 
   const [posts, setPosts] = useState([]);
+  const [storageInfo, setStorageInfo] = useState({ usedMB: 0, limitMB: 900, isFull: false });
   const [syncing, setSyncing] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
+  const [selectedPostIds, setSelectedPostIds] = useState([]);
 
   async function loadAccount() {
     setLoadingMe(true);
@@ -72,6 +79,12 @@ export default function HomePage() {
       const data = await res.json();
       if (Array.isArray(data.posts)) {
         setPosts(data.posts);
+        // हटाए जा चुके (7 दिन से पुराने) पोस्ट सिलेक्शन से हटाएं
+        const validIds = new Set(data.posts.map((p) => p.id));
+        setSelectedPostIds((prev) => prev.filter((id) => validIds.has(id)));
+      }
+      if (data.storage) {
+        setStorageInfo(data.storage);
       }
     } catch {
       // Ignore transient error
@@ -100,10 +113,30 @@ export default function HomePage() {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
 
-    const newItems = files.map((file) => ({
+    const remainingSlots = MAX_BATCH_SIZE - queue.length;
+    if (remainingSlots <= 0) {
+      setBanner({
+        type: 'error',
+        text: `एक बार में अधिकतम ${MAX_BATCH_SIZE} रील्स ही सेलेक्ट कर सकते हैं।`,
+      });
+      e.target.value = '';
+      return;
+    }
+
+    const allowedFiles = files.slice(0, remainingSlots);
+    if (files.length > remainingSlots) {
+      setBanner({
+        type: 'error',
+        text: `लिमिट ${MAX_BATCH_SIZE} रील्स की है, इसलिए सिर्फ पहले ${remainingSlots} वीडियो जोड़े गए हैं।`,
+      });
+    }
+
+    const newItems = allowedFiles.map((file) => ({
       id: crypto.randomUUID(),
       file,
       fileName: file.name,
+      fileSize: file.size || 0,
+      storagePath: '',
       videoUrl: '',
       caption: '',
       status: 'idle',
@@ -116,6 +149,13 @@ export default function HomePage() {
   }
 
   function addUrlRow() {
+    if (queue.length >= MAX_BATCH_SIZE) {
+      setBanner({
+        type: 'error',
+        text: `एक बार में अधिकतम ${MAX_BATCH_SIZE} रील्स ही जोड़ सकते हैं।`,
+      });
+      return;
+    }
     setQueue((prev) => [...prev, createEmptyUrlItem()]);
   }
 
@@ -153,7 +193,27 @@ export default function HomePage() {
       throw new Error('Could not generate public video URL.');
     }
 
-    return data.publicUrl;
+    return {
+      publicUrl: data.publicUrl,
+      storagePath: filePath,
+    };
+  }
+
+  async function waitForStorageSpace() {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await new Promise((r) => setTimeout(r, 4000));
+      try {
+        const res = await fetch('/api/reels');
+        const data = await res.json();
+        if (data.storage) {
+          setStorageInfo(data.storage);
+          if (!data.storage.isFull) return true;
+        }
+      } catch {
+        // retry
+      }
+    }
+    return false;
   }
 
   async function handlePublishAll() {
@@ -171,29 +231,78 @@ export default function HomePage() {
 
     for (const item of validItems) {
       try {
+        // 900 MB स्टोरेज गार्डरेल: अगर फुल है तो रुककर खाली होने का इंतज़ार करें
+        if (storageInfo.isFull) {
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id ? { ...q, status: 'waiting (storage full)', error: '' } : q
+            )
+          );
+          const hasSpace = await waitForStorageSpace();
+          if (!hasSpace) {
+            setQueue((prev) =>
+              prev.map((q) =>
+                q.id === item.id
+                  ? { ...q, status: 'failed', error: 'Storage is still full (900 MB limit).' }
+                  : q
+              )
+            );
+            continue;
+          }
+        }
+
         let finalVideoUrl = item.videoUrl.trim();
+        let finalStoragePath = item.storagePath || '';
 
         if (item.file && !finalVideoUrl) {
           setQueue((prev) =>
             prev.map((q) => (q.id === item.id ? { ...q, status: 'uploading', error: '' } : q))
           );
-          finalVideoUrl = await uploadFileToSupabase(item.file);
+          const uploaded = await uploadFileToSupabase(item.file);
+          finalVideoUrl = uploaded.publicUrl;
+          finalStoragePath = uploaded.storagePath;
           updateRow(item.id, 'videoUrl', finalVideoUrl);
+          updateRow(item.id, 'storagePath', finalStoragePath);
         }
 
         setQueue((prev) =>
           prev.map((q) => (q.id === item.id ? { ...q, status: 'publishing', error: '' } : q))
         );
 
-        const res = await fetch('/api/reels/publish', {
+        let res = await fetch('/api/reels/publish', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             videoUrl: finalVideoUrl,
+            storagePath: finalStoragePath,
+            fileSize: item.fileSize || 0,
             caption: item.caption.trim(),
           }),
         });
-        const data = await res.json();
+        let data = await res.json();
+
+        // अगर बैकएंड ने STORAGE_FULL (429) लौटाया तो रुककर एक बार फिर कोशिश करें
+        if (res.status === 429 && data.code === 'STORAGE_FULL') {
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id ? { ...q, status: 'waiting (storage full)', error: '' } : q
+            )
+          );
+          const freed = await waitForStorageSpace();
+          if (freed) {
+            res = await fetch('/api/reels/publish', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                videoUrl: finalVideoUrl,
+                storagePath: finalStoragePath,
+                fileSize: item.fileSize || 0,
+                caption: item.caption.trim(),
+              }),
+            });
+            data = await res.json();
+          }
+        }
 
         if (!res.ok || data.error) {
           setQueue((prev) =>
@@ -234,6 +343,7 @@ export default function HomePage() {
     await fetch('/api/auth/logout', { method: 'POST' });
     setAccount(null);
     setPosts([]);
+    setSelectedPostIds([]);
     setBanner({ type: 'success', text: 'Instagram account disconnected.' });
   }
 
@@ -244,10 +354,41 @@ export default function HomePage() {
     setTimeout(() => setCopiedKey(''), 1800);
   }
 
-  const allLinks = posts
-    .filter((p) => p.permalink)
-    .map((p) => p.permalink)
+  function togglePostSelect(id) {
+    setSelectedPostIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  }
+
+  function toggleSelectAll() {
+    const linkPosts = posts.filter((p) => p.permalink);
+    if (selectedPostIds.length === linkPosts.length && linkPosts.length > 0) {
+      setSelectedPostIds([]);
+    } else {
+      setSelectedPostIds(linkPosts.map((p) => p.id));
+    }
+  }
+
+  const selectedLinksText = posts
+    .filter((p) => selectedPostIds.includes(p.id) && p.permalink)
+    .map((p, idx) => `${idx + 1}. ${p.permalink}`)
     .join('\n');
+
+  async function handleShareSelected() {
+    if (!selectedLinksText) return;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'Reelmaster m4u Links',
+          text: selectedLinksText,
+        });
+      } catch {
+        // User cancelled share
+      }
+    } else {
+      window.open(`https://wa.me/?text=${encodeURIComponent(selectedLinksText)}`, '_blank');
+    }
+  }
 
   const totalViews = posts.reduce((sum, p) => sum + Number(p.views_count || 0), 0);
   const totalLikes = posts.reduce((sum, p) => sum + Number(p.likes_count || 0), 0);
@@ -354,9 +495,12 @@ export default function HomePage() {
             <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-lg font-semibold">Bulk Reels Uploader</h2>
+                  <h2 className="text-lg font-semibold">
+                    Bulk Reels Uploader ({queue.length}/{MAX_BATCH_SIZE})
+                  </h2>
                   <p className="text-xs text-zinc-400">
-                    Select multiple videos from your phone gallery or paste public MP4 URLs.
+                    Storage: {storageInfo.usedMB} MB / {storageInfo.limitMB} MB
+                    {storageInfo.isFull ? ' — Full (Queue Paused)' : ' — Videos auto-delete after publish'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -385,7 +529,7 @@ export default function HomePage() {
 
               {queue.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-xs text-zinc-500">
-                  Tap <strong>Select From Gallery</strong> to choose multiple Reel videos at once.
+                  Tap <strong>Select From Gallery</strong> to choose up to {MAX_BATCH_SIZE} Reel videos at once.
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -496,34 +640,57 @@ export default function HomePage() {
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-semibold">
-                    App-Uploaded Reels & Analytics
+                    App-Uploaded Reels & Links (7 Days)
                   </h2>
                   <p className="text-xs text-zinc-400">
-                    Only Reels uploaded through Reelmaster m4u are tracked here.
+                    Links auto-delete after 7 days. Tick items to copy or share on WhatsApp.
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  {allLinks && (
-                    <button
-                      onClick={() => copyText('all', allLinks)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium hover:bg-zinc-700"
-                    >
-                      {copiedKey === 'all' ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                      Copy All Links
-                    </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {posts.some((p) => p.permalink) && (
+                    <>
+                      <button
+                        onClick={toggleSelectAll}
+                        className="rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium hover:bg-zinc-700"
+                      >
+                        {selectedPostIds.length === posts.filter((p) => p.permalink).length &&
+                        selectedPostIds.length > 0
+                          ? 'Unselect All'
+                          : 'Select All'}
+                      </button>
+
+                      <button
+                        onClick={() => copyText('selected', selectedLinksText)}
+                        disabled={selectedPostIds.length === 0}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-40"
+                      >
+                        {copiedKey === 'selected' ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        Copy ({selectedPostIds.length})
+                      </button>
+
+                      <button
+                        onClick={handleShareSelected}
+                        disabled={selectedPostIds.length === 0}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        Share / WhatsApp
+                      </button>
+                    </>
                   )}
+
                   <button
                     onClick={() => loadPosts(true)}
                     disabled={syncing}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium hover:bg-zinc-700 disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-                    Refresh Stats
+                    Refresh
                   </button>
                 </div>
               </div>
@@ -534,50 +701,62 @@ export default function HomePage() {
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {posts.map((post) => (
+                  {posts.map((post, index) => (
                     <div
                       key={post.id}
                       className="flex flex-col justify-between gap-3 rounded-xl border border-zinc-800 bg-zinc-950/80 p-4 sm:flex-row sm:items-center"
                     >
-                      <div className="min-w-0 flex-1">
-                        <div className="mb-1 flex items-center gap-2">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                              post.status === 'published'
-                                ? 'bg-emerald-500/15 text-emerald-300'
-                                : post.status === 'failed'
-                                ? 'bg-red-500/15 text-red-300'
-                                : 'bg-amber-500/15 text-amber-300'
-                            }`}
-                          >
-                            {post.status}
-                          </span>
-                          <span className="text-[11px] text-zinc-500">
-                            {new Date(post.created_at).toLocaleString()}
-                          </span>
-                        </div>
-                        <p className="truncate text-sm text-zinc-200">
-                          {post.caption || '(No caption)'}
-                        </p>
-                        {post.permalink && (
-                          <div className="mt-1.5 flex items-center gap-2">
-                            <a
-                              href={post.permalink}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 truncate text-xs text-pink-400 hover:underline"
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <input
+                          type="checkbox"
+                          checked={selectedPostIds.includes(post.id)}
+                          disabled={!post.permalink}
+                          onChange={() => togglePostSelect(post.id)}
+                          className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-pink-500"
+                        />
+                        <span className="mt-0.5 text-sm font-bold text-pink-400">
+                          {index + 1}.
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="mb-1 flex items-center gap-2">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                post.status === 'published'
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : post.status === 'failed'
+                                  ? 'bg-red-500/15 text-red-300'
+                                  : 'bg-amber-500/15 text-amber-300'
+                              }`}
                             >
-                              {post.permalink}
-                              <ExternalLink className="h-3 w-3 shrink-0" />
-                            </a>
-                            <button
-                              onClick={() => copyText(`p-${post.id}`, post.permalink)}
-                              className="rounded border border-zinc-700 px-1.5 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
-                            >
-                              {copiedKey === `p-${post.id}` ? 'Copied' : 'Copy'}
-                            </button>
+                              {post.status}
+                            </span>
+                            <span className="text-[11px] text-zinc-500">
+                              {new Date(post.created_at).toLocaleString()}
+                            </span>
                           </div>
-                        )}
+                          <p className="truncate text-sm text-zinc-200">
+                            {post.caption || '(No caption)'}
+                          </p>
+                          {post.permalink && (
+                            <div className="mt-1.5 flex items-center gap-2">
+                              <a
+                                href={post.permalink}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 truncate text-xs text-pink-400 hover:underline"
+                              >
+                                {post.permalink}
+                                <ExternalLink className="h-3 w-3 shrink-0" />
+                              </a>
+                              <button
+                                onClick={() => copyText(`p-${post.id}`, post.permalink)}
+                                className="rounded border border-zinc-700 px-1.5 py-0.5 text-[11px] text-zinc-300 hover:bg-zinc-800"
+                              >
+                                {copiedKey === `p-${post.id}` ? 'Copied' : 'Copy'}
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-4 text-xs text-zinc-300">
