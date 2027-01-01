@@ -1,165 +1,103 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import { getSupabaseAdmin } from '@/lib/supabase';
-import {
-  createReelContainer,
-  checkContainerStatus,
-  publishReelContainer,
-  fetchMediaPermalink,
-} from '@/lib/meta';
+import { requireAccount, readJson } from '@/lib/auth';
+import { getPlanInfo, POST_RETENTION_DAYS } from '@/lib/plan';
 
-const MAX_STORAGE_BYTES = 900 * 1024 * 1024; // 900 MB
+export const dynamic = 'force-dynamic';
 
-async function getBucketUsageBytes(supabase) {
-  const { data } = await supabase.storage
-    .from('reels')
-    .list('', { limit: 1000 });
-
-  if (!data) return 0;
-  return data.reduce((sum, item) => sum + (item.metadata?.size || 0), 0);
-}
-
-async function waitForContainerReady({ creationId, accessToken }) {
-  // अधिकतम ~60 सेकंड (20 बार × 3 सेकंड) तक इंतज़ार करें जब तक वीडियो प्रोसेस न हो जाए
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const statusData = await checkContainerStatus({ creationId, accessToken });
-    const code = statusData?.status_code;
-
-    if (code === 'FINISHED') {
-      return true;
-    }
-    if (code === 'ERROR' || code === 'EXPIRED') {
-      throw new Error(statusData?.status || `Instagram video processing failed (${code}).`);
-    }
-
-    await new Promise((r) => setTimeout(r, 3000));
-  }
-
-  throw new Error('Instagram video processing timed out. Please try again.');
-}
-
+// Adds reels to the background publishing queue.
+// Body: { items: [{ videoUrl, storagePath, fileSize, caption, thumbOffsetMs, scheduledAt }] }
 export async function POST(request) {
-  let storagePathToDelete = null;
-  const supabase = getSupabaseAdmin();
-
   try {
-    const cookieStore = cookies();
-    const igUserId = cookieStore.get('rm_ig_user_id')?.value;
+    const { account, supabase, errorResponse } = await requireAccount();
+    if (errorResponse) return errorResponse;
 
-    if (!igUserId) {
-      return NextResponse.json(
-        { error: 'Please connect Instagram first' },
-        { status: 401 }
-      );
+    const body = await readJson(request);
+    const items = Array.isArray(body.items) ? body.items.slice(0, 50) : [];
+
+    if (!items.length) {
+      return NextResponse.json({ error: 'No reels to publish.' }, { status: 400 });
     }
 
-    const body = await request.json();
-    const { videoUrl, storagePath, caption = '', fileSize = 0 } = body;
-
-    if (!videoUrl) {
-      return NextResponse.json(
-        { error: 'videoUrl is required' },
-        { status: 400 }
-      );
-    }
-
-    if (storagePath) {
-      storagePathToDelete = storagePath;
-    }
-
-    // 900 MB स्टोरेज गार्डरेल चेक
-    const currentUsed = await getBucketUsageBytes(supabase);
-    if (currentUsed + fileSize > MAX_STORAGE_BYTES) {
+    const plan = await getPlanInfo(supabase, account);
+    if (!plan.premium && items.length > plan.remainingToday) {
       return NextResponse.json(
         {
-          error: 'Storage limit reached (900 MB). Queue paused until space frees up.',
-          code: 'STORAGE_FULL',
+          error:
+            plan.remainingToday > 0
+              ? `Free plan: only ${plan.remainingToday} more reel(s) allowed today. Upgrade to Premium for unlimited.`
+              : `Free plan limit reached (${plan.dailyLimit} reels/day). Upgrade to Premium for unlimited reels.`,
+          code: 'DAILY_LIMIT',
         },
-        { status: 429 }
+        { status: 402 }
       );
     }
 
-    // यूज़र का एक्सेस टोकन लाएँ
-    const { data: account, error: accErr } = await supabase
-      .from('instagram_accounts')
-      .select('ig_user_id, access_token')
-      .eq('ig_user_id', igUserId)
-      .maybeSingle();
+    const ownPrefix = `${account.ig_user_id}/`;
+    const rows = [];
 
-    if (accErr || !account?.access_token) {
-      return NextResponse.json(
-        { error: 'Instagram account not found' },
-        { status: 401 }
-      );
-    }
+    for (const item of items) {
+      const videoUrl = String(item.videoUrl || '').trim();
+      const caption = String(item.caption || '').trim();
+      const storagePath = item.storagePath ? String(item.storagePath) : null;
 
-    // 1. Instagram Reel कंटेनर बनाएँ
-    const creationId = await createReelContainer({
-      igUserId: account.ig_user_id,
-      accessToken: account.access_token,
-      videoUrl,
-      caption,
-    });
+      if (!/^https:\/\//i.test(videoUrl)) {
+        return NextResponse.json(
+          { error: 'Video URL must be a public https:// link.' },
+          { status: 400 }
+        );
+      }
+      if (!caption) {
+        return NextResponse.json({ error: 'Caption is required.' }, { status: 400 });
+      }
+      if (caption.length > 2200) {
+        return NextResponse.json(
+          { error: 'Caption is too long (Instagram allows max 2200 characters).' },
+          { status: 400 }
+        );
+      }
+      if (storagePath && !storagePath.startsWith(ownPrefix)) {
+        return NextResponse.json({ error: 'Invalid storage path.' }, { status: 400 });
+      }
 
-    // 2. वीडियो प्रोसेस होने का इंतज़ार करें
-    await waitForContainerReady({
-      creationId,
-      accessToken: account.access_token,
-    });
+      let scheduledAt = new Date();
+      if (item.scheduledAt) {
+        const d = new Date(item.scheduledAt);
+        if (!Number.isNaN(d.getTime()) && d.getTime() > Date.now()) scheduledAt = d;
+      }
 
-    // 3. रील को पब्लिश करें
-    const mediaId = await publishReelContainer({
-      igUserId: account.ig_user_id,
-      accessToken: account.access_token,
-      creationId,
-    });
+      const thumb = Number(item.thumbOffsetMs);
 
-    // 4. पब्लिश हुई रील का लिंक लाएँ
-    const permalink = await fetchMediaPermalink({
-      mediaId,
-      accessToken: account.access_token,
-    });
-
-    // 7 दिन बाद की एक्सपायरी तारीख
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-
-    // डेटाबेस में सिर्फ लिंक और जरूरी डेटा सेव करें
-    const { data: savedPost, error: insertErr } = await supabase
-      .from('posts')
-      .insert({
+      rows.push({
         ig_user_id: account.ig_user_id,
         caption,
-        ig_media_id: mediaId || null,
-        permalink: permalink || null,
-        status: 'published',
-        expires_at: expiresAt,
-      })
-      .select('id, caption, ig_media_id, permalink, status, created_at, expires_at')
-      .single();
-
-    if (insertErr) {
-      return NextResponse.json({ error: insertErr.message }, { status: 500 });
+        video_url: videoUrl,
+        storage_path: storagePath,
+        file_size: storagePath ? Number(item.fileSize) || 0 : 0,
+        storage_deleted: false,
+        thumb_offset_ms: Number.isFinite(thumb) && thumb > 0 ? Math.round(thumb) : null,
+        status: 'queued',
+        scheduled_at: scheduledAt.toISOString(),
+        expires_at: new Date(
+          scheduledAt.getTime() + POST_RETENTION_DAYS * 24 * 60 * 60 * 1000
+        ).toISOString(),
+        attempts: 0,
+      });
     }
 
-    // रील पब्लिश होते ही Supabase Storage से वीडियो तुरंत डिलीट करें
-    if (storagePathToDelete) {
-      await supabase.storage.from('reels').remove([storagePathToDelete]);
-      storagePathToDelete = null;
+    const { data, error } = await supabase
+      .from('posts')
+      .insert(rows)
+      .select('id, caption, status, scheduled_at, created_at');
+
+    if (error) {
+      return NextResponse.json(
+        { error: error.message + ' (Run supabase/schema.sql in Supabase SQL Editor.)' },
+        { status: 500 }
+      );
     }
 
-    return NextResponse.json({
-      success: true,
-      status: 'published',
-      post: savedPost,
-    });
+    return NextResponse.json({ success: true, posts: data || [] });
   } catch (err) {
-    // अगर पब्लिश फेल हो जाए तब भी स्टोरेज साफ रखें
-    if (storagePathToDelete) {
-      await supabase.storage.from('reels').remove([storagePathToDelete]);
-    }
-    return NextResponse.json(
-      { error: err.message || 'Failed to publish reel' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: err.message || 'Failed to queue reel' }, { status: 500 });
   }
 }
