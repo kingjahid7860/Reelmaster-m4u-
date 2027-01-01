@@ -48,6 +48,11 @@ export default function HomePage() {
   const [queue, setQueue] = useState([]);
   const [publishing, setPublishing] = useState(false);
 
+  // Caption Mode: 'single' या 'multiple'
+  const [captionMode, setCaptionMode] = useState('single');
+  const [singleCaption, setSingleCaption] = useState('');
+  const [multipleCaptions, setMultipleCaptions] = useState(['', '', '']);
+
   const [posts, setPosts] = useState([]);
   const [storageInfo, setStorageInfo] = useState({ usedMB: 0, limitMB: 900, isFull: false });
   const [syncing, setSyncing] = useState(false);
@@ -108,6 +113,19 @@ export default function HomePage() {
 
     loadAccount();
   }, []);
+
+  function updateMultipleCaption(index, value) {
+    setMultipleCaptions((prev) => prev.map((c, i) => (i === index ? value : c)));
+  }
+
+  function addMultipleCaptionBox() {
+    setMultipleCaptions((prev) => [...prev, '']);
+  }
+
+  function removeMultipleCaptionBox(index) {
+    if (multipleCaptions.length <= 2) return;
+    setMultipleCaptions((prev) => prev.filter((_, i) => i !== index));
+  }
 
   function handleGallerySelect(e) {
     const files = Array.from(e.target.files || []);
@@ -217,6 +235,21 @@ export default function HomePage() {
     return false;
   }
 
+  function getResolvedCaption(item, index, cleanMultiCaptions) {
+    const rowCaption = item.caption.trim();
+    if (rowCaption) return rowCaption;
+
+    if (captionMode === 'single') {
+      return singleCaption.trim();
+    }
+
+    if (cleanMultiCaptions.length > 0) {
+      return cleanMultiCaptions[index % cleanMultiCaptions.length];
+    }
+
+    return '';
+  }
+
   async function handlePublishAll() {
     const validItems = queue.filter((i) => i.file || i.videoUrl.trim());
     if (!validItems.length) {
@@ -227,10 +260,58 @@ export default function HomePage() {
       return;
     }
 
+    const cleanMultiCaptions = multipleCaptions.map((c) => c.trim()).filter(Boolean);
+
+    // वैलिडेशन: बिना कैप्शन अपलोड ब्लॉक करें
+    if (captionMode === 'single' && !singleCaption.trim()) {
+      const missingRowCaption = validItems.some((item) => !item.caption.trim());
+      if (missingRowCaption) {
+        setBanner({
+          type: 'error',
+          text: 'कृपया पहले Single Caption बॉक्स में कैप्शन डालें (बिना कैप्शन अपलोड नहीं होगा)।',
+        });
+        return;
+      }
+    }
+
+    if (captionMode === 'multiple' && cleanMultiCaptions.length === 0) {
+      const missingRowCaption = validItems.some((item) => !item.caption.trim());
+      if (missingRowCaption) {
+        setBanner({
+          type: 'error',
+          text: 'कृपया Multiple Captions में कम से कम 1 कैप्शन डालें (बिना कैप्शन अपलोड नहीं होगा)।',
+        });
+        return;
+      }
+    }
+
     setPublishing(true);
     setBanner(null);
 
-    for (const item of validItems) {
+    for (let i = 0; i < validItems.length; i++) {
+      const item = validItems[i];
+      const finalCaption = getResolvedCaption(item, i, cleanMultiCaptions);
+
+      if (!finalCaption) {
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.id === item.id
+              ? {
+                  ...q,
+                  status: 'failed',
+                  progress: 0,
+                  error: 'Caption required — बिना कैप्शन अपलोड नहीं किया गया।',
+                }
+              : q
+          )
+        );
+        continue;
+      }
+
+      if (!item.caption.trim()) {
+        updateRow(item.id, 'caption', finalCaption);
+      }
+
       try {
         if (storageInfo.isFull) {
           setQueue((prev) =>
@@ -297,7 +378,7 @@ export default function HomePage() {
             videoUrl: finalVideoUrl,
             storagePath: finalStoragePath,
             fileSize: item.fileSize || 0,
-            caption: item.caption.trim(),
+            caption: finalCaption,
           }),
         });
         let data = await res.json();
@@ -324,7 +405,7 @@ export default function HomePage() {
                 videoUrl: finalVideoUrl,
                 storagePath: finalStoragePath,
                 fileSize: item.fileSize || 0,
-                caption: item.caption.trim(),
+                caption: finalCaption,
               }),
             });
             data = await res.json();
@@ -562,6 +643,92 @@ export default function HomePage() {
                 </div>
               </div>
 
+              {/* Caption Mode Selector */}
+              <div className="mb-4 rounded-xl border border-zinc-800 bg-zinc-950/70 p-4">
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={publishing}
+                    onClick={() => setCaptionMode('single')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      captionMode === 'single'
+                        ? 'bg-gradient-to-r from-pink-500 to-orange-400 text-white'
+                        : 'border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                    }`}
+                  >
+                    Single Caption (सब पर एक ही)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={publishing}
+                    onClick={() => setCaptionMode('multiple')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                      captionMode === 'multiple'
+                        ? 'bg-gradient-to-r from-pink-500 to-orange-400 text-white'
+                        : 'border border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
+                    }`}
+                  >
+                    Multiple Captions (बदल-बदल के)
+                  </button>
+                </div>
+
+                {captionMode === 'single' ? (
+                  <div>
+                    <input
+                      type="text"
+                      disabled={publishing}
+                      value={singleCaption}
+                      onChange={(e) => setSingleCaption(e.target.value)}
+                      placeholder="Write one caption & #hashtags for all reels (required)..."
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-pink-500"
+                    />
+                    <p className="mt-1.5 text-[11px] text-zinc-500">
+                      यह कैप्शन उन सभी रील्स पर अपने-आप लग जाएगा जिनका अलग कैप्शन खाली है।
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {multipleCaptions.map((cap, i) => (
+                      <div key={i} className="flex items-center gap-2">
+                        <span className="w-6 text-xs font-semibold text-pink-400">{i + 1}.</span>
+                        <input
+                          type="text"
+                          disabled={publishing}
+                          value={cap}
+                          onChange={(e) => updateMultipleCaption(i, e.target.value)}
+                          placeholder={`Caption #${i + 1} & #hashtags...`}
+                          className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-pink-500"
+                        />
+                        {multipleCaptions.length > 2 && (
+                          <button
+                            type="button"
+                            disabled={publishing}
+                            onClick={() => removeMultipleCaptionBox(i)}
+                            className="text-zinc-500 hover:text-red-400 disabled:opacity-50"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    <div className="flex items-center justify-between pt-1">
+                      <p className="text-[11px] text-zinc-500">
+                        रील्स अपलोड होते समय ये कैप्शन बारी-बारी (रोटेशन) से लगेंगे।
+                      </p>
+                      <button
+                        type="button"
+                        disabled={publishing}
+                        onClick={addMultipleCaptionBox}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium hover:bg-zinc-700 disabled:opacity-50"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Caption
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {queue.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-xs text-zinc-500">
                   Tap <strong>Select From Gallery</strong> to choose up to {MAX_BATCH_SIZE} Reel
@@ -621,7 +788,11 @@ export default function HomePage() {
                           type="text"
                           value={item.caption}
                           onChange={(e) => updateRow(item.id, 'caption', e.target.value)}
-                          placeholder="Write your caption & #hashtags..."
+                          placeholder={
+                            captionMode === 'single'
+                              ? 'Optional override (empty = uses Single Caption)'
+                              : 'Optional override (empty = uses rotating captions)'
+                          }
                           className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-pink-500"
                         />
                       </div>
