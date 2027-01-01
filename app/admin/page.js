@@ -194,7 +194,7 @@ export default function AdminPage() {
               type="button"
               onClick={handleGoogleLogin}
               disabled={loading}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 bg-white px-4 py-2 text-sm font-semibold text-zinc-900 hover:bg-zinc-100 disabled:opacity-60"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-60"
             >
               <svg viewBox="0 0 48 48" className="h-4 w-4" aria-hidden="true">
                 <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.9 1.2 8 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z" />
@@ -229,6 +229,12 @@ export default function AdminPage() {
             </div>
 
             <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="col-span-2 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 sm:col-span-4">
+                <p className="flex items-center gap-1.5 text-xs text-zinc-400">
+                  <Users className="h-3.5 w-3.5" /> Website users (signed up)
+                </p>
+                <p className="mt-1 text-xl font-bold">{Number(data.stats.totalUsers || 0)}</p>
+              </div>
               <div className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
                 <p className="text-xs text-zinc-400">Premium users</p>
                 <p className="mt-1 text-xl font-bold text-amber-300">{data.stats.premiumAccounts}</p>
@@ -287,6 +293,56 @@ export default function AdminPage() {
                 <p className="mt-1 text-xl font-bold">
                   {data.stats.totalComments.toLocaleString()}
                 </p>
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
+              <h3 className="mb-3 text-sm font-semibold">Website Users</h3>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-zinc-800 text-zinc-400">
+                    <tr>
+                      <th className="py-2 pr-4">Email</th>
+                      <th className="py-2 pr-4">Login</th>
+                      <th className="py-2 pr-4">Instagram</th>
+                      <th className="py-2 pr-4">Recent reels</th>
+                      <th className="py-2 pr-4">Plan</th>
+                      <th className="py-2 pr-4">Joined</th>
+                      <th className="py-2 pr-4">Last login</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/60">
+                    {(data.users || []).map((u) => (
+                      <tr key={u.id}>
+                        <td className="py-2.5 pr-4 font-medium text-zinc-200">
+                          {u.email || '—'}
+                          {!u.confirmed && <span className="ml-1.5 text-[10px] text-amber-300">(not confirmed)</span>}
+                        </td>
+                        <td className="py-2.5 pr-4 capitalize text-zinc-400">{u.providers.join(', ')}</td>
+                        <td className="py-2.5 pr-4 text-pink-400">
+                          {u.instagram.length ? u.instagram.map((n) => `@${n}`).join(', ') : <span className="text-zinc-500">—</span>}
+                        </td>
+                        <td className="py-2.5 pr-4 text-zinc-300">{u.recentReels}</td>
+                        <td className="py-2.5 pr-4">
+                          {u.premium ? <span className="text-amber-300">Premium</span> : <span className="text-zinc-500">Free</span>}
+                        </td>
+                        <td className="py-2.5 pr-4 text-zinc-400">
+                          {u.created_at ? new Date(u.created_at).toLocaleDateString() : '—'}
+                        </td>
+                        <td className="py-2.5 pr-4 text-zinc-400">
+                          {u.last_sign_in_at ? new Date(u.last_sign_in_at).toLocaleString() : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                    {(data.users || []).length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="py-6 text-center text-zinc-500">
+                          No website users yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
             </section>
 
