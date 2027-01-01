@@ -34,6 +34,7 @@ function createEmptyUrlItem() {
     videoUrl: '',
     caption: '',
     status: 'idle',
+    progress: 0,
     error: '',
     permalink: '',
   };
@@ -79,7 +80,6 @@ export default function HomePage() {
       const data = await res.json();
       if (Array.isArray(data.posts)) {
         setPosts(data.posts);
-        // हटाए जा चुके (7 दिन से पुराने) पोस्ट सिलेक्शन से हटाएं
         const validIds = new Set(data.posts.map((p) => p.id));
         setSelectedPostIds((prev) => prev.filter((id) => validIds.has(id)));
       }
@@ -140,6 +140,7 @@ export default function HomePage() {
       videoUrl: '',
       caption: '',
       status: 'idle',
+      progress: 0,
       error: '',
       permalink: '',
     }));
@@ -231,11 +232,12 @@ export default function HomePage() {
 
     for (const item of validItems) {
       try {
-        // 900 MB स्टोरेज गार्डरेल: अगर फुल है तो रुककर खाली होने का इंतज़ार करें
         if (storageInfo.isFull) {
           setQueue((prev) =>
             prev.map((q) =>
-              q.id === item.id ? { ...q, status: 'waiting (storage full)', error: '' } : q
+              q.id === item.id
+                ? { ...q, status: 'waiting (storage full)', progress: 10, error: '' }
+                : q
             )
           );
           const hasSpace = await waitForStorageSpace();
@@ -243,7 +245,12 @@ export default function HomePage() {
             setQueue((prev) =>
               prev.map((q) =>
                 q.id === item.id
-                  ? { ...q, status: 'failed', error: 'Storage is still full (900 MB limit).' }
+                  ? {
+                      ...q,
+                      status: 'failed',
+                      progress: 0,
+                      error: 'Storage is still full (900 MB limit).',
+                    }
                   : q
               )
             );
@@ -256,17 +263,31 @@ export default function HomePage() {
 
         if (item.file && !finalVideoUrl) {
           setQueue((prev) =>
-            prev.map((q) => (q.id === item.id ? { ...q, status: 'uploading', error: '' } : q))
+            prev.map((q) =>
+              q.id === item.id ? { ...q, status: 'uploading', progress: 20, error: '' } : q
+            )
           );
           const uploaded = await uploadFileToSupabase(item.file);
           finalVideoUrl = uploaded.publicUrl;
           finalStoragePath = uploaded.storagePath;
-          updateRow(item.id, 'videoUrl', finalVideoUrl);
-          updateRow(item.id, 'storagePath', finalStoragePath);
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.id === item.id
+                ? {
+                    ...q,
+                    videoUrl: finalVideoUrl,
+                    storagePath: finalStoragePath,
+                    progress: 65,
+                  }
+                : q
+            )
+          );
         }
 
         setQueue((prev) =>
-          prev.map((q) => (q.id === item.id ? { ...q, status: 'publishing', error: '' } : q))
+          prev.map((q) =>
+            q.id === item.id ? { ...q, status: 'publishing', progress: 85, error: '' } : q
+          )
         );
 
         let res = await fetch('/api/reels/publish', {
@@ -281,15 +302,21 @@ export default function HomePage() {
         });
         let data = await res.json();
 
-        // अगर बैकएंड ने STORAGE_FULL (429) लौटाया तो रुककर एक बार फिर कोशिश करें
         if (res.status === 429 && data.code === 'STORAGE_FULL') {
           setQueue((prev) =>
             prev.map((q) =>
-              q.id === item.id ? { ...q, status: 'waiting (storage full)', error: '' } : q
+              q.id === item.id
+                ? { ...q, status: 'waiting (storage full)', progress: 65, error: '' }
+                : q
             )
           );
           const freed = await waitForStorageSpace();
           if (freed) {
+            setQueue((prev) =>
+              prev.map((q) =>
+                q.id === item.id ? { ...q, status: 'publishing', progress: 85, error: '' } : q
+              )
+            );
             res = await fetch('/api/reels/publish', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -308,7 +335,12 @@ export default function HomePage() {
           setQueue((prev) =>
             prev.map((q) =>
               q.id === item.id
-                ? { ...q, status: 'failed', error: data.error || 'Publish failed.' }
+                ? {
+                    ...q,
+                    status: 'failed',
+                    progress: 0,
+                    error: data.error || 'Publish failed.',
+                  }
                 : q
             )
           );
@@ -321,6 +353,7 @@ export default function HomePage() {
               ? {
                   ...q,
                   status: data.status || 'published',
+                  progress: 100,
                   permalink: data.post?.permalink || '',
                 }
               : q
@@ -329,7 +362,7 @@ export default function HomePage() {
       } catch (err) {
         setQueue((prev) =>
           prev.map((q) =>
-            q.id === item.id ? { ...q, status: 'failed', error: err.message } : q
+            q.id === item.id ? { ...q, status: 'failed', progress: 0, error: err.message } : q
           )
         );
       }
@@ -500,7 +533,9 @@ export default function HomePage() {
                   </h2>
                   <p className="text-xs text-zinc-400">
                     Storage: {storageInfo.usedMB} MB / {storageInfo.limitMB} MB
-                    {storageInfo.isFull ? ' — Full (Queue Paused)' : ' — Videos auto-delete after publish'}
+                    {storageInfo.isFull
+                      ? ' — Full (Queue Paused)'
+                      : ' — Videos auto-delete after publish'}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -529,7 +564,8 @@ export default function HomePage() {
 
               {queue.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-xs text-zinc-500">
-                  Tap <strong>Select From Gallery</strong> to choose up to {MAX_BATCH_SIZE} Reel videos at once.
+                  Tap <strong>Select From Gallery</strong> to choose up to {MAX_BATCH_SIZE} Reel
+                  videos at once.
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -611,6 +647,54 @@ export default function HomePage() {
                           >
                             {copiedKey === item.id ? 'Copied' : 'Copy'}
                           </button>
+                        </div>
+                      )}
+
+                      {item.status !== 'idle' && (
+                        <div className="mt-3">
+                          <div className="mb-1 flex items-center justify-between text-[11px]">
+                            <span
+                              className={
+                                item.status === 'published'
+                                  ? 'font-medium text-emerald-400'
+                                  : item.status === 'failed'
+                                  ? 'font-medium text-red-400'
+                                  : 'text-zinc-400'
+                              }
+                            >
+                              {item.status === 'uploading' && 'Uploading video...'}
+                              {item.status === 'publishing' && 'Publishing to Instagram...'}
+                              {item.status === 'waiting (storage full)' &&
+                                'Waiting for storage space...'}
+                              {item.status === 'published' && '✓ Uploaded & Published'}
+                              {item.status === 'failed' && 'Upload failed'}
+                            </span>
+                            {item.status !== 'failed' && (
+                              <span className="font-semibold text-zinc-300">
+                                {item.progress || 0}%
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ease-out ${
+                                item.status === 'published'
+                                  ? 'bg-emerald-500'
+                                  : item.status === 'failed'
+                                  ? 'bg-red-500'
+                                  : 'bg-gradient-to-r from-pink-500 via-rose-500 to-orange-400'
+                              }`}
+                              style={{
+                                width:
+                                  item.status === 'published'
+                                    ? '100%'
+                                    : item.status === 'failed'
+                                    ? '100%'
+                                    : `${item.progress || 10}%`,
+                              }}
+                            />
+                          </div>
                         </div>
                       )}
                     </div>
