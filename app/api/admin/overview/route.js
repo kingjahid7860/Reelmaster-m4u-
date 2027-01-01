@@ -5,11 +5,20 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req) {
   try {
-    const adminPassword = process.env.ADMIN_PASSWORD;
-    const provided = req.headers.get('x-admin-password') || '';
+    const allowedEmail = (process.env.ADMIN_EMAIL || 'kingjahid0786@gmail.com')
+      .trim()
+      .toLowerCase();
+    const adminPassword = process.env.ADMIN_PASSWORD || '';
 
-    if (!adminPassword || provided !== adminPassword) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const providedEmail = (req.headers.get('x-admin-email') || '').trim().toLowerCase();
+    const providedPassword = req.headers.get('x-admin-password') || '';
+
+    if (
+      !adminPassword ||
+      providedEmail !== allowedEmail ||
+      providedPassword !== adminPassword
+    ) {
+      return NextResponse.json({ error: 'Invalid admin email or password.' }, { status: 401 });
     }
 
     const supabase = getSupabaseAdmin();
