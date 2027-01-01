@@ -6,7 +6,7 @@ import {
   getRedirectUri,
 } from '@/lib/meta';
 import { getSupabaseAdmin } from '@/lib/supabase';
-import { decodeSession, setSessionCookie, SESSION_COOKIE } from '@/lib/session';
+import { decodeSession, encodeSession, setSessionCookie, SESSION_COOKIE } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
 
@@ -83,6 +83,14 @@ export async function GET(req) {
     const response = NextResponse.redirect(new URL('/?connected=1', req.url));
     response.cookies.delete('ig_oauth_state');
     setSessionCookie(response, { accounts, active: newIds[0] });
+    // Saved to the logged-in website user on the next /api/me call
+    response.cookies.set('rm_ig_pending', encodeSession({ accounts: newIds, active: newIds[0] }), {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      maxAge: 60 * 30,
+    });
 
     return response;
   } catch (err) {
