@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { processQueue, syncStats, cleanup } from '@/lib/jobs';
+import { saveSettings } from '@/lib/settings';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -38,6 +39,15 @@ async function run(request) {
       synced = await syncStats(supabase, { limit: 25 });
     }
     await cleanup(supabase);
+
+    // Shown on the admin panel → System page
+    try {
+      await saveSettings(supabase, {
+        worker_last_run: { at: new Date().toISOString(), ...queue, synced },
+      });
+    } catch {
+      // settings table missing -> ignore
+    }
 
     return NextResponse.json({ success: true, queue, synced, ms: Date.now() - startedAt });
   } catch (err) {
