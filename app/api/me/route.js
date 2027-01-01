@@ -1,42 +1,81 @@
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/session';
+import { decodeSession, getSession, setSessionCookie, clearSessionCookie } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { getPlanInfo, MAX_UPLOAD_MB } from '@/lib/plan';
+import { getAppUser, getLinkedIds, linkAccounts } from '@/lib/appUser';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+const PENDING_COOKIE = 'rm_ig_pending';
+
+export async function GET(request) {
   try {
-    const session = getSession();
-    if (!session) {
-      return NextResponse.json({ connected: false, account: null, accounts: [] });
+    const supabase = getSupabaseAdmin();
+    const user = await getAppUser(supabase);
+    if (!user) {
+      return NextResponse.json(
+        { connected: false, account: null, accounts: [], loginRequired: true, error: 'Please login first.' },
+        { status: 401 }
+      );
     }
 
-    const supabase = getSupabaseAdmin();
+    const appUser = {
+      id: user.id,
+      email: user.email || '',
+      name: user.user_metadata?.full_name || user.user_metadata?.name || '',
+    };
+
+    const session = getSession();
+    let ids = await getLinkedIds(supabase, user.id);
+
+    // Instagram accounts connected just now in this browser -> save them to this user
+    const pending = decodeSession(request.cookies.get(PENDING_COOKIE)?.value);
+    const toLink = [...(pending?.accounts || [])];
+    // First login after the update: keep the accounts this browser already had
+    if (!ids.length && session?.accounts?.length) toLink.push(...session.accounts);
+
+    const newIds = toLink.filter((id) => !ids.includes(String(id)));
+    if (newIds.length) {
+      const linked = await linkAccounts(supabase, user.id, newIds);
+      ids = [...ids, ...linked.filter((id) => !ids.includes(id))];
+    }
+
+    if (!ids.length) {
+      const res = NextResponse.json({ connected: false, account: null, accounts: [], user: appUser });
+      res.cookies.delete(PENDING_COOKIE);
+      return clearSessionCookie(res);
+    }
+
     const { data: rows, error } = await supabase
       .from('instagram_accounts')
       .select('id, ig_user_id, ig_username, profile_picture_url, token_expires_at, premium_until, updated_at')
-      .in('ig_user_id', session.accounts);
+      .in('ig_user_id', ids);
 
     if (error) {
       return NextResponse.json(
-        { connected: false, account: null, accounts: [], error: error.message },
+        { connected: false, account: null, accounts: [], user: appUser, error: error.message },
         { status: 500 }
       );
     }
 
-    const accounts = rows || [];
-    const account = accounts.find((a) => String(a.ig_user_id) === session.active) || null;
-    if (!account) {
-      return NextResponse.json({ connected: false, account: null, accounts: [] });
+    const accounts = (rows || []).sort(
+      (a, b) => ids.indexOf(String(a.ig_user_id)) - ids.indexOf(String(b.ig_user_id))
+    );
+    if (!accounts.length) {
+      return NextResponse.json({ connected: false, account: null, accounts: [], user: appUser });
     }
+
+    const wanted = pending?.active || session?.active;
+    const account =
+      accounts.find((a) => String(a.ig_user_id) === String(wanted)) || accounts[0];
 
     const plan = await getPlanInfo(supabase, account);
     const expiresAt = account.token_expires_at ? new Date(account.token_expires_at).getTime() : null;
     const tokenExpiringSoon = expiresAt ? expiresAt - Date.now() < 7 * 24 * 60 * 60 * 1000 : false;
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       connected: true,
+      user: appUser,
       account: {
         ig_user_id: account.ig_user_id,
         ig_username: account.ig_username,
@@ -51,6 +90,12 @@ export async function GET() {
       plan,
       tokenExpiringSoon,
       maxUploadMB: MAX_UPLOAD_MB,
+    });
+
+    response.cookies.delete(PENDING_COOKIE);
+    return setSessionCookie(response, {
+      accounts: accounts.map((a) => String(a.ig_user_id)),
+      active: String(account.ig_user_id),
     });
   } catch (err) {
     return NextResponse.json(
