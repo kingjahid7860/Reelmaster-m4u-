@@ -10,7 +10,7 @@ export const metadata = {
   appleWebApp: {
     capable: true,
     title: 'Reelmaster',
-    statusBarStyle: 'black-translucent',
+    statusBarStyle: 'default',
   },
   icons: {
     icon: [{ url: '/pwa-icon/192', type: 'image/png', sizes: '192x192' }],
@@ -22,18 +22,13 @@ export const viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: '#09090b',
+  themeColor: '#f4f4f6',
 };
 
-// Applies the saved theme before the page paints (no flash)
-const themeScript = `try{if(localStorage.getItem('rm-theme')==='light'){document.documentElement.classList.add('light')}}catch(e){}`;
-
+// The website always uses the light theme.
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
-      </head>
+    <html lang="en" className="light" suppressHydrationWarning>
       <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased">
         {children}
         <PwaRegister />
