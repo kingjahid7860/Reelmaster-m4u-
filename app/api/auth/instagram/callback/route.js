@@ -2,24 +2,38 @@ import { NextResponse } from 'next/server';
 import {
   exchangeCodeForToken,
   exchangeForLongLivedToken,
-  fetchConnectedInstagramAccount,
+  fetchAllInstagramAccounts,
   getRedirectUri,
 } from '@/lib/meta';
 import { getSupabaseAdmin } from '@/lib/supabase';
+import { decodeSession, setSessionCookie, SESSION_COOKIE } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
+
+function redirectWithError(req, message) {
+  const response = NextResponse.redirect(
+    new URL('/?error=' + encodeURIComponent(message), req.url)
+  );
+  response.cookies.delete('ig_oauth_state');
+  return response;
+}
 
 export async function GET(req) {
   const { searchParams } = new URL(req.url);
   const code = searchParams.get('code');
-  const errorReason = searchParams.get('error_message') || searchParams.get('error');
+  const state = searchParams.get('state');
+  const errorReason =
+    searchParams.get('error_message') ||
+    searchParams.get('error_description') ||
+    searchParams.get('error');
 
   if (errorReason || !code) {
-    const redirectUrl = new URL(
-      '/?error=' + encodeURIComponent(errorReason || 'Instagram login was cancelled.'),
-      req.url
-    );
-    return NextResponse.redirect(redirectUrl);
+    return redirectWithError(req, errorReason || 'Instagram login was cancelled.');
+  }
+
+  const savedState = req.cookies.get('ig_oauth_state')?.value;
+  if (!savedState || savedState !== state) {
+    return redirectWithError(req, 'Login session expired. Please tap Connect Instagram again.');
   }
 
   try {
@@ -39,19 +53,21 @@ export async function GET(req) {
       // Fall back to short-lived token if long-lived exchange fails
     }
 
-    const { igUserId, igUsername } = await fetchConnectedInstagramAccount(accessToken);
+    const igAccounts = await fetchAllInstagramAccounts(accessToken);
     const tokenExpiresAt = new Date(Date.now() + Number(expiresIn) * 1000).toISOString();
+    const now = new Date().toISOString();
 
     const supabase = getSupabaseAdmin();
     const { error: dbError } = await supabase.from('instagram_accounts').upsert(
-      {
-        user_id: igUserId,
-        ig_user_id: igUserId,
-        ig_username: igUsername,
+      igAccounts.map((ig) => ({
+        user_id: ig.igUserId,
+        ig_user_id: ig.igUserId,
+        ig_username: ig.igUsername,
+        profile_picture_url: ig.profilePictureUrl,
         access_token: accessToken,
         token_expires_at: tokenExpiresAt,
-        updated_at: new Date().toISOString(),
-      },
+        updated_at: now,
+      })),
       { onConflict: 'ig_user_id' }
     );
 
@@ -59,19 +75,17 @@ export async function GET(req) {
       throw new Error(dbError.message);
     }
 
+    // Merge with accounts already connected in this browser (multi-account)
+    const existing = decodeSession(req.cookies.get(SESSION_COOKIE)?.value);
+    const newIds = igAccounts.map((a) => a.igUserId);
+    const accounts = [...new Set([...(existing?.accounts || []), ...newIds])].slice(0, 20);
+
     const response = NextResponse.redirect(new URL('/?connected=1', req.url));
     response.cookies.delete('ig_oauth_state');
-    response.cookies.set('rm_ig_user_id', igUserId, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      path: '/',
-      maxAge: 60 * 60 * 24 * 30,
-    });
+    setSessionCookie(response, { accounts, active: newIds[0] });
 
     return response;
   } catch (err) {
-    const redirectUrl = new URL('/?error=' + encodeURIComponent(err.message), req.url);
-    return NextResponse.redirect(redirectUrl);
+    return redirectWithError(req, err.message);
   }
 }
