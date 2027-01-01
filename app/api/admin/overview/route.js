@@ -14,15 +14,34 @@ export async function GET(req) {
   try {
     const allowedEmail = (process.env.ADMIN_EMAIL || 'kingjahid0786@gmail.com').trim().toLowerCase();
     const adminPassword = process.env.ADMIN_PASSWORD || '';
-
-    const providedEmail = (req.headers.get('x-admin-email') || '').trim().toLowerCase();
-    const providedPassword = req.headers.get('x-admin-password') || '';
-
-    if (!adminPassword || providedEmail !== allowedEmail || !safeEqual(providedPassword, adminPassword)) {
-      return NextResponse.json({ error: 'Invalid admin email or password.' }, { status: 401 });
-    }
-
     const supabase = getSupabaseAdmin();
+
+    const authHeader = req.headers.get('authorization') || '';
+    const googleToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+
+    if (googleToken) {
+      // Google login: the token comes from Supabase Auth. Only the admin Gmail is allowed.
+      const { data: userData, error: userError } = await supabase.auth.getUser(googleToken);
+      const user = userData?.user;
+      const userEmail = String(user?.email || '').trim().toLowerCase();
+      const usedGoogle =
+        user?.app_metadata?.provider === 'google' ||
+        (user?.identities || []).some((i) => i.provider === 'google');
+
+      if (userError || !user) {
+        return NextResponse.json({ error: 'Google session expired. Please sign in again.' }, { status: 401 });
+      }
+      if (!usedGoogle || !user.email_confirmed_at || userEmail !== allowedEmail) {
+        return NextResponse.json({ error: 'This Google account is not allowed to open the admin panel.' }, { status: 403 });
+      }
+    } else {
+      const providedEmail = (req.headers.get('x-admin-email') || '').trim().toLowerCase();
+      const providedPassword = req.headers.get('x-admin-password') || '';
+
+      if (!adminPassword || providedEmail !== allowedEmail || !safeEqual(providedPassword, adminPassword)) {
+        return NextResponse.json({ error: 'Invalid admin email or password.' }, { status: 401 });
+      }
+    }
 
     const [accRes, postRes, payRes] = await Promise.all([
       supabase
