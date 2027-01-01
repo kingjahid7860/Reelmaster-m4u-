@@ -1,7 +1,12 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getSupabaseAdmin } from '@/lib/supabase';
-import { publishReelToInstagram } from '@/lib/meta';
+import {
+  createReelContainer,
+  checkContainerStatus,
+  publishReelContainer,
+  fetchMediaPermalink,
+} from '@/lib/meta';
 
 const MAX_STORAGE_BYTES = 900 * 1024 * 1024; // 900 MB
 
@@ -12,6 +17,25 @@ async function getBucketUsageBytes(supabase) {
 
   if (!data) return 0;
   return data.reduce((sum, item) => sum + (item.metadata?.size || 0), 0);
+}
+
+async function waitForContainerReady({ creationId, accessToken }) {
+  // अधिकतम ~60 सेकंड (20 बार × 3 सेकंड) तक इंतज़ार करें जब तक वीडियो प्रोसेस न हो जाए
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const statusData = await checkContainerStatus({ creationId, accessToken });
+    const code = statusData?.status_code;
+
+    if (code === 'FINISHED') {
+      return true;
+    }
+    if (code === 'ERROR' || code === 'EXPIRED') {
+      throw new Error(statusData?.status || `Instagram video processing failed (${code}).`);
+    }
+
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+
+  throw new Error('Instagram video processing timed out. Please try again.');
 }
 
 export async function POST(request) {
@@ -69,12 +93,31 @@ export async function POST(request) {
       );
     }
 
-    // Instagram पर रील पब्लिश करें
-    const publishResult = await publishReelToInstagram({
+    // 1. Instagram Reel कंटेनर बनाएँ
+    const creationId = await createReelContainer({
       igUserId: account.ig_user_id,
       accessToken: account.access_token,
       videoUrl,
       caption,
+    });
+
+    // 2. वीडियो प्रोसेस होने का इंतज़ार करें
+    await waitForContainerReady({
+      creationId,
+      accessToken: account.access_token,
+    });
+
+    // 3. रील को पब्लिश करें
+    const mediaId = await publishReelContainer({
+      igUserId: account.ig_user_id,
+      accessToken: account.access_token,
+      creationId,
+    });
+
+    // 4. पब्लिश हुई रील का लिंक लाएँ
+    const permalink = await fetchMediaPermalink({
+      mediaId,
+      accessToken: account.access_token,
     });
 
     // 7 दिन बाद की एक्सपायरी तारीख
@@ -86,8 +129,8 @@ export async function POST(request) {
       .insert({
         ig_user_id: account.ig_user_id,
         caption,
-        ig_media_id: publishResult.mediaId || null,
-        permalink: publishResult.permalink || null,
+        ig_media_id: mediaId || null,
+        permalink: permalink || null,
         status: 'published',
         expires_at: expiresAt,
       })
