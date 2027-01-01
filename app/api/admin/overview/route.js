@@ -1,144 +1,86 @@
-import crypto from 'crypto';
 import { NextResponse } from 'next/server';
-import { getSupabaseAdmin } from '@/lib/supabase';
+import { requireAdmin, listAllAuthUsers } from '@/lib/adminAuth';
+import { getStorageUsage } from '@/lib/plan';
 
 export const dynamic = 'force-dynamic';
 
-function safeEqual(a, b) {
-  const x = Buffer.from(String(a));
-  const y = Buffer.from(String(b));
-  return x.length === y.length && crypto.timingSafeEqual(x, y);
+const DAYS = 14;
+
+function dayKey(date) {
+  // Day in India time (IST)
+  const d = new Date(new Date(date).getTime() + 5.5 * 3600000);
+  return d.toISOString().slice(0, 10);
 }
 
-export async function GET(req) {
+export async function GET() {
+  const { supabase, errorResponse } = requireAdmin();
+  if (errorResponse) return errorResponse;
+
   try {
-    const allowedEmail = (process.env.ADMIN_EMAIL || 'kingjahid0786@gmail.com').trim().toLowerCase();
-    const adminPassword = process.env.ADMIN_PASSWORD || '';
-    const supabase = getSupabaseAdmin();
-
-    const authHeader = req.headers.get('authorization') || '';
-    const googleToken = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
-
-    if (googleToken) {
-      // Google login: the token comes from Supabase Auth. Only the admin Gmail is allowed.
-      const { data: userData, error: userError } = await supabase.auth.getUser(googleToken);
-      const user = userData?.user;
-      const userEmail = String(user?.email || '').trim().toLowerCase();
-      const usedGoogle =
-        user?.app_metadata?.provider === 'google' ||
-        (user?.identities || []).some((i) => i.provider === 'google');
-
-      if (userError || !user) {
-        return NextResponse.json({ error: 'Google session expired. Please sign in again.' }, { status: 401 });
-      }
-      if (!usedGoogle || !user.email_confirmed_at || userEmail !== allowedEmail) {
-        return NextResponse.json({ error: 'This Google account is not allowed to open the admin panel.' }, { status: 403 });
-      }
-    } else {
-      const providedEmail = (req.headers.get('x-admin-email') || '').trim().toLowerCase();
-      const providedPassword = req.headers.get('x-admin-password') || '';
-
-      if (!adminPassword || providedEmail !== allowedEmail || !safeEqual(providedPassword, adminPassword)) {
-        return NextResponse.json({ error: 'Invalid admin email or password.' }, { status: 401 });
-      }
-    }
-
-    const [accRes, postRes, payRes] = await Promise.all([
-      supabase
-        .from('instagram_accounts')
-        .select('id, ig_user_id, ig_username, token_expires_at, premium_until, created_at, updated_at')
-        .order('created_at', { ascending: false }),
-      supabase
-        .from('posts')
-        .select(
-          'id, ig_user_id, ig_media_id, caption, permalink, status, scheduled_at, views_count, likes_count, comments_count, error_message, created_at, last_synced_at'
-        )
-        .order('created_at', { ascending: false })
-        .limit(200),
-      supabase
-        .from('payments')
-        .select('id, ig_user_id, amount_paise, status, created_at')
-        .order('created_at', { ascending: false })
-        .limit(100),
+    const since = new Date(Date.now() - DAYS * 86400000).toISOString();
+    const [accRes, postRes, recentPostsRes, payRes, blockRes, authUsers, storage] = await Promise.all([
+      supabase.from('instagram_accounts').select('ig_user_id, premium_until, token_expires_at'),
+      supabase.from('posts').select('status, views_count, likes_count, comments_count').limit(20000),
+      supabase.from('posts').select('created_at, status').gte('created_at', since).limit(20000),
+      supabase.from('payments').select('amount_paise, status, created_at').limit(20000),
+      supabase.from('user_blocks').select('user_id'),
+      listAllAuthUsers(supabase),
+      getStorageUsage(supabase),
     ]);
-
-    // Website users (email/password + Google) and their saved Instagram accounts
-    let authUsers = [];
-    try {
-      for (let page = 1; page <= 10; page++) {
-        const { data: uData, error: uErr } = await supabase.auth.admin.listUsers({ page, perPage: 1000 });
-        if (uErr) break;
-        const batch = uData?.users || [];
-        authUsers = authUsers.concat(batch);
-        if (batch.length < 1000) break;
-      }
-    } catch {
-      authUsers = [];
-    }
-    const { data: linkRows, error: linkErr } = await supabase
-      .from('user_instagram_accounts')
-      .select('user_id, ig_user_id');
-    const links = linkErr ? [] : linkRows || [];
-
     if (accRes.error) throw new Error(accRes.error.message);
     if (postRes.error) throw new Error(postRes.error.message);
 
+    const now = new Date();
     const accounts = accRes.data || [];
     const posts = postRes.data || [];
-    const payments = payRes.error ? [] : payRes.data || [];
-    const now = new Date();
-    const usernames = new Map(accounts.map((a) => [String(a.ig_user_id), a.ig_username]));
+    const payments = (payRes.data || []).filter((p) => p.status === 'paid');
+    const sum = (arr, f) => arr.reduce((s, x) => s + Number(x[f] || 0), 0);
 
-    const premiumIds = new Set(
-      accounts.filter((a) => a.premium_until && new Date(a.premium_until) > now).map((a) => String(a.ig_user_id))
-    );
-    const postCounts = new Map();
-    for (const p of posts) postCounts.set(String(p.ig_user_id), (postCounts.get(String(p.ig_user_id)) || 0) + 1);
+    const todayKey = dayKey(now);
+    const monthKey = todayKey.slice(0, 7);
 
-    const users = authUsers
-      .map((u) => {
-        const igIds = links.filter((l) => l.user_id === u.id).map((l) => String(l.ig_user_id));
-        const providers = [
-          ...new Set([
-            ...(u.app_metadata?.providers || []),
-            ...(u.identities || []).map((i) => i.provider),
-          ]),
-        ];
-        return {
-          id: u.id,
-          email: u.email || '',
-          providers: providers.length ? providers : ['email'],
-          confirmed: Boolean(u.email_confirmed_at || u.confirmed_at),
-          created_at: u.created_at,
-          last_sign_in_at: u.last_sign_in_at || null,
-          instagram: igIds.map((id) => usernames.get(id) || id),
-          premium: igIds.some((id) => premiumIds.has(id)),
-          recentReels: igIds.reduce((sum, id) => sum + (postCounts.get(id) || 0), 0),
-        };
-      })
-      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+    // Chart data for the last 14 days
+    const series = [];
+    for (let i = DAYS - 1; i >= 0; i--) {
+      series.push({ day: dayKey(Date.now() - i * 86400000), signups: 0, reels: 0, revenue: 0 });
+    }
+    const byDay = new Map(series.map((s) => [s.day, s]));
+    for (const u of authUsers) {
+      const s = byDay.get(dayKey(u.created_at));
+      if (s) s.signups++;
+    }
+    for (const p of recentPostsRes.data || []) {
+      const s = byDay.get(dayKey(p.created_at));
+      if (s && p.status !== 'cancelled') s.reels++;
+    }
+    for (const p of payments) {
+      const s = byDay.get(dayKey(p.created_at));
+      if (s) s.revenue += Number(p.amount_paise || 0) / 100;
+    }
 
     const stats = {
-      totalUsers: users.length,
+      totalUsers: authUsers.length,
+      newUsersToday: authUsers.filter((u) => dayKey(u.created_at) === todayKey).length,
+      activeToday: authUsers.filter((u) => u.last_sign_in_at && dayKey(u.last_sign_in_at) === todayKey).length,
+      blockedUsers: (blockRes.data || []).length,
       totalAccounts: accounts.length,
       premiumAccounts: accounts.filter((a) => a.premium_until && new Date(a.premium_until) > now).length,
+      tokensExpiringSoon: accounts.filter(
+        (a) => a.token_expires_at && new Date(a.token_expires_at) - now < 7 * 86400000
+      ).length,
       totalPosts: posts.length,
       publishedPosts: posts.filter((p) => p.status === 'published').length,
       queuedPosts: posts.filter((p) => ['queued', 'processing', 'publishing'].includes(p.status)).length,
       failedPosts: posts.filter((p) => p.status === 'failed').length,
-      totalViews: posts.reduce((s, p) => s + Number(p.views_count || 0), 0),
-      totalLikes: posts.reduce((s, p) => s + Number(p.likes_count || 0), 0),
-      totalComments: posts.reduce((s, p) => s + Number(p.comments_count || 0), 0),
-      revenueInr: payments.reduce((s, p) => s + Number(p.amount_paise || 0), 0) / 100,
+      totalViews: sum(posts, 'views_count'),
+      totalLikes: sum(posts, 'likes_count'),
+      totalComments: sum(posts, 'comments_count'),
+      revenueInr: sum(payments, 'amount_paise') / 100,
+      revenueThisMonth: sum(payments.filter((p) => dayKey(p.created_at).startsWith(monthKey)), 'amount_paise') / 100,
+      revenueToday: sum(payments.filter((p) => dayKey(p.created_at) === todayKey), 'amount_paise') / 100,
     };
 
-    return NextResponse.json({
-      stats,
-      users,
-      accounts,
-      posts: posts.map((p) => ({ ...p, ig_username: usernames.get(String(p.ig_user_id)) || null })),
-      payments: payments.map((p) => ({ ...p, ig_username: usernames.get(String(p.ig_user_id)) || null })),
-    });
+    return NextResponse.json({ stats, series, storage });
   } catch (err) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
