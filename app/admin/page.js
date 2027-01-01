@@ -16,21 +16,25 @@ import {
 } from 'lucide-react';
 
 export default function AdminPage() {
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  async function fetchOverview(pwd) {
+  async function fetchOverview(adminEmail, adminPwd) {
     setLoading(true);
     setError('');
     try {
       const res = await fetch('/api/admin/overview', {
-        headers: { 'x-admin-password': pwd },
+        headers: {
+          'x-admin-email': adminEmail,
+          'x-admin-password': adminPwd,
+        },
       });
       const json = await res.json();
       if (!res.ok) {
-        setError(json.error || 'Invalid admin password.');
+        setError(json.error || 'Invalid admin email or password.');
         setData(null);
       } else {
         setData(json);
@@ -44,8 +48,11 @@ export default function AdminPage() {
 
   function handleSubmit(e) {
     e.preventDefault();
-    if (!password.trim()) return;
-    fetchOverview(password.trim());
+    if (!email.trim() || !password.trim()) {
+      setError('Please enter both Gmail and password.');
+      return;
+    }
+    fetchOverview(email.trim(), password.trim());
   }
 
   return (
@@ -75,14 +82,23 @@ export default function AdminPage() {
             <div>
               <h2 className="text-lg font-semibold">Admin Login</h2>
               <p className="text-xs text-zinc-400">
-                Enter the ADMIN_PASSWORD configured in Vercel Environment Variables.
+                Sign in with your authorized admin Gmail and password.
               </p>
             </div>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="Admin Gmail"
+              autoComplete="email"
+              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-pink-500"
+            />
             <input
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Admin password"
+              autoComplete="current-password"
               className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-pink-500"
             />
             {error && <p className="text-xs text-red-400">{error}</p>}
@@ -100,7 +116,7 @@ export default function AdminPage() {
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold">Platform Overview</h2>
               <button
-                onClick={() => fetchOverview(password)}
+                onClick={() => fetchOverview(email.trim(), password.trim())}
                 disabled={loading}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-1.5 text-xs font-medium hover:bg-zinc-700"
               >
