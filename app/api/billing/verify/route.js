@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { requireAccount, readJson } from '@/lib/auth';
 import { fetchOrder } from '@/lib/razorpay';
-import { PREMIUM_DAYS, PREMIUM_PRICE_INR } from '@/lib/plan';
+import { getSettings } from '@/lib/settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,7 +36,10 @@ export async function POST(request) {
     if (String(order?.notes?.ig_user_id) !== String(account.ig_user_id)) {
       return NextResponse.json({ error: 'This payment belongs to another account.' }, { status: 400 });
     }
-    if (Number(order.amount_paid || 0) < Math.round(PREMIUM_PRICE_INR * 100) && order.status !== 'paid') {
+    const settings = await getSettings(supabase, { fresh: true });
+    // Days promised when the order was created (falls back to the current setting)
+    const PREMIUM_DAYS = Number(order?.notes?.days) > 0 ? Number(order.notes.days) : settings.premium_days;
+    if (Number(order.amount_paid || 0) < Number(order.amount || 0) && order.status !== 'paid') {
       return NextResponse.json({ error: 'Payment not completed yet.' }, { status: 400 });
     }
 
@@ -47,6 +50,8 @@ export async function POST(request) {
       razorpay_payment_id: paymentId,
       amount_paise: Number(order.amount || 0),
       status: 'paid',
+      method: 'razorpay',
+      premium_days: PREMIUM_DAYS,
     });
 
     if (payErr) {
