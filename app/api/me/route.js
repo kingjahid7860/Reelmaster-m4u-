@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { decodeSession, getSession, setSessionCookie, clearSessionCookie } from '@/lib/session';
 import { getSupabaseAdmin } from '@/lib/supabase';
-import { getPlanInfo, MAX_UPLOAD_MB } from '@/lib/plan';
+import { getPlanInfo } from '@/lib/plan';
+import { getSettings, getBlock } from '@/lib/settings';
 import { getAppUser, getLinkedIds, linkAccounts } from '@/lib/appUser';
 
 export const dynamic = 'force-dynamic';
@@ -24,6 +25,29 @@ export async function GET(request) {
       email: user.email || '',
       name: user.user_metadata?.full_name || user.user_metadata?.name || '',
     };
+
+    // Admin panel: maintenance mode and blocked users
+    const settings = await getSettings(supabase);
+    if (settings.maintenance_mode) {
+      return NextResponse.json(
+        { connected: false, account: null, accounts: [], user: appUser, error: settings.maintenance_message, code: 'MAINTENANCE' },
+        { status: 503 }
+      );
+    }
+    const block = await getBlock(supabase, user.id);
+    if (block) {
+      return NextResponse.json(
+        {
+          connected: false,
+          account: null,
+          accounts: [],
+          user: appUser,
+          error: 'Your account has been blocked by the admin.' + (block.reason ? ` Reason: ${block.reason}` : ''),
+          code: 'BLOCKED',
+        },
+        { status: 403 }
+      );
+    }
 
     const session = getSession();
     let ids = await getLinkedIds(supabase, user.id);
@@ -89,7 +113,7 @@ export async function GET(request) {
       })),
       plan,
       tokenExpiringSoon,
-      maxUploadMB: MAX_UPLOAD_MB,
+      maxUploadMB: settings.max_upload_mb,
     });
 
     response.cookies.delete(PENDING_COOKIE);
