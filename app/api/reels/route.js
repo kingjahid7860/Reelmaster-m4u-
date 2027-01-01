@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { supabaseAdmin } from '@/lib/supabase';
+import { getSupabaseAdmin } from '@/lib/supabase';
+
+export const dynamic = 'force-dynamic';
 
 const MAX_STORAGE_BYTES = 900 * 1024 * 1024; // 900 MB guardrail
 
-async function getBucketUsageBytes() {
-  const { data, error } = await supabaseAdmin.storage
+async function getBucketUsageBytes(supabase) {
+  const { data, error } = await supabase.storage
     .from('reels')
     .list('', { limit: 1000, sortBy: { column: 'created_at', order: 'asc' } });
 
@@ -22,22 +24,21 @@ async function getBucketUsageBytes() {
 
 export async function GET() {
   try {
-    const cookieStore = await cookies();
-    const igUserId = cookieStore.get('ig_user_id')?.value;
+    const cookieStore = cookies();
+    const igUserId = cookieStore.get('rm_ig_user_id')?.value;
 
     if (!igUserId) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }
 
+    const supabase = getSupabaseAdmin();
+
     // 7 दिन से पुराने लिंक अपने आप डिलीट करें
     const nowIso = new Date().toISOString();
-    await supabaseAdmin
-      .from('posts')
-      .delete()
-      .lt('expires_at', nowIso);
+    await supabase.from('posts').delete().lt('expires_at', nowIso);
 
     // अभी यूज़र के एक्टिव लिंक लाएँ
-    const { data: posts, error } = await supabaseAdmin
+    const { data: posts, error } = await supabase
       .from('posts')
       .select('id, caption, ig_media_id, permalink, status, created_at, expires_at')
       .eq('ig_user_id', igUserId)
@@ -47,7 +48,7 @@ export async function GET() {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    const usedBytes = await getBucketUsageBytes();
+    const usedBytes = await getBucketUsageBytes(supabase);
 
     return NextResponse.json({
       posts: posts || [],
@@ -59,6 +60,9 @@ export async function GET() {
       },
     });
   } catch (err) {
-    return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
+    return NextResponse.json(
+      { error: err.message || 'Server error' },
+      { status: 500 }
+    );
   }
 }
