@@ -293,6 +293,3 @@ export default function QueueItem({
     </div>
   );
 }
-```[span_0](start_span)[span_0](end_span)
-
-ये तीनों GitHub में डाल लो, फिर **"next"** लिख देना!
