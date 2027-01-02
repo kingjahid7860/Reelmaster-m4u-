@@ -21,6 +21,7 @@ import {
   Sparkles,
   Wrench,
   QrCode,
+  HardDrive,
 } from 'lucide-react';
 import { getSupabasePublic } from '@/lib/supabase';
 import { adminApi } from '@/components/admin/ui';
@@ -29,6 +30,7 @@ const NAV = [
   { href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/admin/users', label: 'Users', icon: Users },
   { href: '/admin/reels', label: 'Reels', icon: Video },
+  { href: '/admin/storage', label: 'Storage cleanup', icon: HardDrive },
   { href: '/admin/payments', label: 'Payments', icon: IndianRupee },
   { href: '/admin/upi', label: 'UPI / QR', icon: QrCode },
   { href: '/admin/plans', label: 'Plans', icon: Crown },
