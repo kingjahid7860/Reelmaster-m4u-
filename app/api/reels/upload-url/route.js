@@ -86,6 +86,3 @@ export async function POST(request) {
     return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
   }
 }
-```[span_0](start_span)[span_0](end_span)
-
-ये चारों डाल लो, फिर **"next"** लिख देना!
