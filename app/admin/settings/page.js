@@ -5,11 +5,12 @@ import { Save } from 'lucide-react';
 import { adminApi, PageTitle, Card, Btn, Input, Notice, Loading } from '@/components/admin/ui';
 
 const FIELDS = [
-  { key: 'premium_price_inr', label: 'Premium price (₹)', help: 'Price users pay on Razorpay' },
-  { key: 'premium_days', label: 'Premium duration (days)', help: 'Days of premium per payment' },
+  { key: 'premium_price_inr', label: 'Backup premium price (₹)', help: 'Used only when no plan exists in Admin → Plans' },
+  { key: 'premium_days', label: 'Backup premium days', help: 'Used only when no plan exists in Admin → Plans' },
   { key: 'free_daily_limit', label: 'Free reels per day', help: 'Daily limit for free users' },
   { key: 'max_upload_mb', label: 'Max video size (MB)', help: 'Keep within your Supabase Storage upload limit' },
   { key: 'storage_limit_mb', label: 'Total storage limit (MB)', help: 'Uploads stop when this is full' },
+  { key: 'referral_reward_days', label: 'Referral reward (days)', help: 'Free premium days for the inviter when a friend pays (0 = off)' },
 ];
 
 export default function AdminSettings() {
@@ -85,6 +86,66 @@ export default function AdminSettings() {
           className="mt-3 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-pink-500"
         />
         {form.maintenance_mode && <p className="mt-1 text-xs font-semibold text-amber-500">Maintenance is ON after you save.</p>}
+      </Card>
+
+      <Card title="Payment type">
+        <div className="space-y-2 text-sm">
+          <label className="flex items-start gap-3">
+            <input
+              type="radio"
+              name="billing_mode"
+              checked={form.billing_mode === 'autopay'}
+              onChange={() => setForm((f) => ({ ...f, billing_mode: 'autopay' }))}
+              className="mt-1 accent-pink-500"
+            />
+            <span>
+              <strong>AutoPay (monthly renew)</strong> — user approves UPI AutoPay / card once. First payment = intro price
+              (e.g. ₹10), then the plan price (e.g. ₹199) is charged automatically every period. Needs Razorpay
+              Subscriptions + webhook.
+            </span>
+          </label>
+          <label className="flex items-start gap-3">
+            <input
+              type="radio"
+              name="billing_mode"
+              checked={form.billing_mode === 'one_time'}
+              onChange={() => setForm((f) => ({ ...f, billing_mode: 'one_time' }))}
+              className="mt-1 accent-pink-500"
+            />
+            <span>
+              <strong>One-time payment</strong> — user pays each time manually (no auto renew).
+            </span>
+          </label>
+        </div>
+      </Card>
+
+      <Card title="Announcement banner">
+        <label className="flex items-center gap-3">
+          <input
+            type="checkbox"
+            checked={Boolean(form.announcement_enabled)}
+            onChange={(e) => setForm((f) => ({ ...f, announcement_enabled: e.target.checked }))}
+            className="h-5 w-5 accent-pink-500"
+          />
+          <span className="text-sm">Show this message to all users on the website</span>
+        </label>
+        <textarea
+          value={form.announcement_text || ''}
+          onChange={set('announcement_text')}
+          rows={2}
+          maxLength={300}
+          placeholder="e.g. 🎉 New Year offer: first month only ₹10! Code NEW50 = 50% off"
+          className="mt-3 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-pink-500"
+        />
+        <select
+          value={form.announcement_tone || 'info'}
+          onChange={set('announcement_tone')}
+          className="mt-2 rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm"
+        >
+          <option value="info">Blue (info)</option>
+          <option value="offer">Green (offer)</option>
+          <option value="warning">Yellow (warning)</option>
+        </select>
       </Card>
     </form>
   );
