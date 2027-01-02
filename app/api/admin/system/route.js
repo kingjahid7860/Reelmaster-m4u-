@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/adminAuth';
 import { getStorageUsage } from '@/lib/plan';
-import { getSettings } from '@/lib/settings';
+import { getSettings, upiReady } from '@/lib/settings';
+import { telegramConfigured } from '@/lib/telegram';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +41,8 @@ export async function GET() {
       META_APP: Boolean(process.env.NEXT_PUBLIC_META_APP_ID && process.env.META_APP_SECRET),
       RAZORPAY: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
       ADMIN_PASSWORD: Boolean(process.env.ADMIN_PASSWORD),
+      TELEGRAM: telegramConfigured(),
+      UPI_QR: await upiReady(supabase),
     };
 
     return NextResponse.json({
