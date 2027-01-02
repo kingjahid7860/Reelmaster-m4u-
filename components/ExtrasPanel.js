@@ -17,7 +17,7 @@ export function AnnouncementBar({ announcement }) {
   return (
     <div className={`flex items-start gap-2 rounded-xl border p-3 text-sm ${TONE[announcement.tone] || TONE.info}`}>
       <Megaphone className="mt-0.5 h-4 w-4 shrink-0" />
-      <p className="flex-1 whitespace-pre-wrap">{announcement.text}</p>
+      <p className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{announcement.text}</p>
       <button onClick={() => setHidden(true)} className="text-xs opacity-70 hover:opacity-100" aria-label="Close">
         ✕
       </button>
@@ -68,18 +68,42 @@ export default function ExtrasPanel({ accountId, onMessage }) {
     api('/api/telegram/link').then(({ ok, data }) => ok && setTg(data));
   }, [accountId]);
 
+  // When the user comes back from Telegram, check again if the chat is connected
+  useEffect(() => {
+    const recheck = () => {
+      if (document.visibilityState !== 'visible') return;
+      api('/api/telegram/link').then(({ ok, data }) => {
+        if (!ok) return;
+        setTg((prev) => {
+          if (prev && !prev.connected && data.connected) {
+            onMessage?.({ type: 'success', text: 'Telegram connected! You will get alerts there.' });
+          }
+          return data;
+        });
+      });
+    };
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('focus', recheck);
+    return () => {
+      document.removeEventListener('visibilitychange', recheck);
+      window.removeEventListener('focus', recheck);
+    };
+  }, [onMessage]);
+
   async function telegram(action) {
     setBusy(action);
     const { ok, data } = await api('/api/telegram/link', { method: 'POST', body: JSON.stringify({ action }) });
     setBusy('');
     if (!ok) return onMessage?.({ type: 'error', text: data.error });
     if (action === 'connect' && data.url) {
-      window.open(data.url, '_blank');
-      onMessage?.({ type: 'success', text: 'Telegram खुलेगा → "Start" दबाएं। फिर यहाँ page refresh करें।' });
+      onMessage?.({ type: 'success', text: 'Telegram is opening. Press "Start" in the bot chat, then come back here.' });
+      // Same tab: phones open the Telegram app directly (pop-ups are often blocked)
+      window.location.href = data.url;
     } else if (action === 'disconnect') {
       setTg((t) => ({ ...t, connected: false }));
+      onMessage?.({ type: 'success', text: 'Telegram disconnected.' });
     } else if (action === 'test') {
-      onMessage?.({ type: 'success', text: 'Test alert भेज दिया – Telegram check करें।' });
+      onMessage?.({ type: 'success', text: 'Test alert sent. Check Telegram.' });
     }
   }
 
