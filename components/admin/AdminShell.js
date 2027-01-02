@@ -16,6 +16,10 @@ import {
   Menu,
   X,
   Loader2,
+  Crown,
+  Ticket,
+  Sparkles,
+  Wrench,
 } from 'lucide-react';
 import { getSupabasePublic } from '@/lib/supabase';
 import { adminApi } from '@/components/admin/ui';
@@ -25,7 +29,11 @@ const NAV = [
   { href: '/admin/users', label: 'Users', icon: Users },
   { href: '/admin/reels', label: 'Reels', icon: Video },
   { href: '/admin/payments', label: 'Payments', icon: IndianRupee },
+  { href: '/admin/plans', label: 'Plans', icon: Crown },
+  { href: '/admin/coupons', label: 'Coupons', icon: Ticket },
+  { href: '/admin/captions', label: 'Captions', icon: Sparkles },
   { href: '/admin/settings', label: 'Settings', icon: Settings },
+  { href: '/admin/tools', label: 'Tools & Export', icon: Wrench },
   { href: '/admin/system', label: 'System & Logs', icon: Activity },
 ];
 
