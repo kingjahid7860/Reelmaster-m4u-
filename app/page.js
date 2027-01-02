@@ -21,6 +21,7 @@ import Uploader from '@/components/Uploader';
 import PostsList from '@/components/PostsList';
 import Analytics from '@/components/Analytics';
 import PremiumCard from '@/components/PremiumCard';
+import ExtrasPanel, { AnnouncementBar, useReferralClaim } from '@/components/ExtrasPanel';
 import AccountSwitcher from '@/components/AccountSwitcher';
 import AuthScreen, { NewPasswordModal } from '@/components/AuthScreen';
 import InstallButton from '@/components/InstallButton';
@@ -75,6 +76,7 @@ export default function HomePage() {
   const [syncing, setSyncing] = useState(false);
 
   const tickingRef = useRef(false);
+  useReferralClaim(Boolean(me?.connected), setBanner);
 
   const account = me?.account || null;
 
@@ -410,6 +412,8 @@ export default function HomePage() {
               </div>
             </section>
 
+            <AnnouncementBar announcement={me.announcement} />
+
             <PremiumCard plan={plan} onUpgraded={loadMe} onMessage={setBanner} />
 
             <Uploader
@@ -432,6 +436,8 @@ export default function HomePage() {
             />
 
             <Analytics posts={posts} />
+
+            <ExtrasPanel accountId={account.ig_user_id} onMessage={setBanner} />
           </>
         )}
       </main>
