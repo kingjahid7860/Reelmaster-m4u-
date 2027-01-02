@@ -11,6 +11,17 @@ const num = (v, min, max) => {
   return n;
 };
 
+function friendly(error) {
+  const msg = String(error?.message || error);
+  if (/tier|monthly_reel_limit|automation_limit|logo_video_limit/i.test(msg)) return `${msg} — run supabase/upgrade-v2.sql in the Supabase SQL Editor.`;
+  return msg;
+}
+
+function optional(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  return Math.round(num(v, 0, 1000000));
+}
+
 function clean(body) {
   const name = String(body.name || '').trim().slice(0, 40);
   if (!name) throw new Error('Plan name is required.');
@@ -28,6 +39,11 @@ function clean(body) {
     intro_days: intro ? Math.round(introDays || days) : null,
     active: body.active !== false,
     sort: Math.round(Number(body.sort) || 0),
+    tier: body.tier === 'basic' ? 'basic' : 'pro',
+    // Empty = unlimited
+    monthly_reel_limit: optional(body.monthly_reel_limit),
+    automation_limit: optional(body.automation_limit),
+    logo_video_limit: optional(body.logo_video_limit),
     updated_at: new Date().toISOString(),
   };
 }
@@ -36,7 +52,7 @@ export async function GET() {
   const { supabase, errorResponse } = requireAdmin();
   if (errorResponse) return errorResponse;
   const { data, error } = await supabase.from('plans').select('*').order('sort').order('price_inr');
-  if (error) return NextResponse.json({ plans: [], tableError: `${error.message} — run supabase/pro.sql` });
+  if (error) return NextResponse.json({ plans: [], tableError: `${error.message} — run supabase/pro.sql and supabase/upgrade-v2.sql` });
   // Members per plan
   const { data: accs } = await supabase.from('instagram_accounts').select('plan_id, premium_until').not('plan_id', 'is', null);
   const now = Date.now();
@@ -61,11 +77,11 @@ export async function POST(request) {
     } else if (body.action === 'update') {
       const row = clean(body);
       const { data, error } = await supabase.from('plans').update(row).eq('id', body.id).select().single();
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(friendly(error));
       result = data;
     } else {
       const { data, error } = await supabase.from('plans').insert(clean(body)).select().single();
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(friendly(error));
       result = data;
     }
     clearPlansCache();
