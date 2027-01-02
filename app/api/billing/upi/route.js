@@ -34,7 +34,9 @@ export async function GET(request) {
     const { account, supabase, errorResponse } = await requireAccount();
     if (errorResponse) return errorResponse;
 
-    const enabled = await upiReady(supabase);
+    // Always read fresh settings so a QR / UPI ID saved just now works at once
+    const fresh = await getSettings(supabase, { fresh: true });
+    const enabled = Boolean(fresh.upi_id) || (await upiReady(supabase));
     const pending = enabled ? await latestPending(supabase, account.ig_user_id) : null;
     const params = new URL(request.url).searchParams;
     if (!params.get('full')) return NextResponse.json({ enabled, pending });
@@ -45,7 +47,7 @@ export async function GET(request) {
     const q = await quote(supabase, account, params.get('planId') || null, params.get('coupon') || null);
     if (q.error) return NextResponse.json({ error: q.error }, { status: 400 });
 
-    const settings = await getSettings(supabase);
+    const settings = fresh;
     return NextResponse.json({
       enabled,
       pending,
@@ -68,7 +70,8 @@ export async function POST(request) {
     const { user, account, supabase, errorResponse } = await requireAccount();
     if (errorResponse) return errorResponse;
 
-    if (!(await upiReady(supabase))) {
+    const freshSettings = await getSettings(supabase, { fresh: true });
+    if (!freshSettings.upi_id && !(await upiReady(supabase))) {
       return NextResponse.json({ error: 'Payments are not set up yet. Please contact the admin.' }, { status: 400 });
     }
 
