@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAccount, readJson } from '@/lib/auth';
 import { getPlanInfo, getStorageUsage } from '@/lib/plan';
 import { getSettings } from '@/lib/settings';
-import { reelsBucket, usingSeparateStorage } from '@/lib/supabase';
+import { reelsBucket, usingSeparateStorage, REELS_BUCKET } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,10 +28,10 @@ export async function POST(request) {
     }
 
     const plan = await getPlanInfo(supabase, account);
-    if (!plan.premium && plan.remainingToday <= 0) {
+    if (plan.remainingToday !== null && plan.remainingToday <= 0) {
       return NextResponse.json(
         {
-          error: `Free plan limit reached (${plan.dailyLimit} reels/day). Upgrade to Premium for unlimited reels.`,
+          error: `${plan.planName} plan limit reached (${plan.dailyLimit} reels/day). Upgrade your plan for more reels.`,
           code: 'DAILY_LIMIT',
         },
         { status: 402 }
@@ -69,12 +69,23 @@ export async function POST(request) {
 
     const { data: pub } = bucket.getPublicUrl(path);
 
+    // Base URL of the Supabase project that stores the videos (for resumable uploads)
+    const uploadBase = String(
+      (usingSeparateStorage() ? process.env.STORAGE_SUPABASE_URL : process.env.NEXT_PUBLIC_SUPABASE_URL) || ''
+    ).replace(/\/+$/, '');
+
     return NextResponse.json({
       signedUrl: data.signedUrl,
+      token: data.token || null,
       path,
+      bucket: REELS_BUCKET,
+      uploadBase,
       publicUrl: pub.publicUrl,
     });
   } catch (err) {
     return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
   }
 }
+```[span_0](start_span)[span_0](end_span)
+
+ये चारों डाल लो, फिर **"next"** लिख देना!
