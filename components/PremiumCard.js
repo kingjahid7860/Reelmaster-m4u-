@@ -77,7 +77,11 @@ export default function PremiumCard({ plan, onUpgraded, onMessage }) {
                 </span>
               </p>
               <p className="text-xs text-zinc-400">
-                {plan.dailyLimit ? `${plan.usedToday}/${plan.dailyLimit} reels today · ` : 'Unlimited reels · '}
+                {plan.monthlyReelLimit !== null && plan.monthlyReelLimit !== undefined
+                  ? `${plan.usedThisMonth || 0}/${plan.monthlyReelLimit} reels this month · `
+                  : plan.dailyLimit
+                  ? `${plan.usedToday}/${plan.dailyLimit} reels today · `
+                  : 'Unlimited reels · '}
                 till {new Date(plan.premiumUntil).toLocaleDateString('en-IN')}
               </p>
               {plan.autopay && (
@@ -106,8 +110,9 @@ export default function PremiumCard({ plan, onUpgraded, onMessage }) {
     );
   }
 
-  const used = plan.usedToday || 0;
-  const limit = plan.dailyLimit || 0;
+  const monthly = plan.monthlyReelLimit !== null && plan.monthlyReelLimit !== undefined;
+  const used = monthly ? plan.usedThisMonth || 0 : plan.usedToday || 0;
+  const limit = monthly ? plan.monthlyReelLimit : plan.dailyLimit || 0;
   const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
 
   return (
@@ -115,7 +120,7 @@ export default function PremiumCard({ plan, onUpgraded, onMessage }) {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 text-sm font-semibold">
-            <Sparkles className="h-4 w-4 text-pink-400" /> Free plan — {used}/{limit} reels used today
+            <Sparkles className="h-4 w-4 text-pink-400" /> Free plan — {used}/{limit} reels used {monthly ? 'this month' : 'today'}
           </p>
           <div className="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-zinc-800">
             <div
@@ -126,7 +131,17 @@ export default function PremiumCard({ plan, onUpgraded, onMessage }) {
           <ul className="mt-3 grid gap-1 text-xs text-zinc-400 sm:grid-cols-2">
             <li className="flex items-center gap-1.5">
               <Check className="h-3.5 w-3.5 text-emerald-400" />
-              {first?.dailyLimit ? `${first.dailyLimit} reels every day` : 'Unlimited reels every day'}
+              {first?.monthlyReelLimit === null || first?.monthlyReelLimit === undefined
+                ? 'Unlimited reels'
+                : `${first.monthlyReelLimit} reels / month`}
+            </li>
+            <li className="flex items-center gap-1.5">
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
+              Comment-to-DM{' '}
+              {first?.automationLimit === null || first?.automationLimit === undefined ? 'unlimited' : `${first.automationLimit} reels/month`}
+            </li>
+            <li className="flex items-center gap-1.5">
+              <Check className="h-3.5 w-3.5 text-emerald-400" /> Watermark-free logo videos + live insights
             </li>
             <li className="flex items-center gap-1.5">
               <Check className="h-3.5 w-3.5 text-emerald-400" /> Scheduling, retries & auto first comment
