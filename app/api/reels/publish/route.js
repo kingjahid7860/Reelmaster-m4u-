@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireAccount, readJson } from '@/lib/auth';
-import { getPlanInfo, POST_RETENTION_DAYS } from '@/lib/plan';
+import { getPlanInfo, POST_RETENTION_DAYS, recordUsage } from '@/lib/plan';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,6 +27,20 @@ export async function POST(request) {
               ? `${plan.planName} plan: only ${plan.remainingToday} more reel(s) allowed today. Upgrade your plan for more.`
               : `${plan.planName} plan limit reached (${plan.dailyLimit} reels/day). Upgrade your plan for more reels.`,
           code: 'DAILY_LIMIT',
+        },
+        { status: 402 }
+      );
+    }
+
+    // Monthly limit: Free 5 · Basic 30 · Pro unlimited
+    if (plan.remainingThisMonth !== null && plan.remainingThisMonth !== undefined && items.length > plan.remainingThisMonth) {
+      return NextResponse.json(
+        {
+          error:
+            plan.remainingThisMonth > 0
+              ? `${plan.planName} plan: is mahine sirf ${plan.remainingThisMonth} aur reel(s) post ho sakti hain. Zyada ke liye plan upgrade karein.`
+              : `${plan.planName} plan: is mahine ki ${plan.monthlyReelLimit} reels ki limit poori ho gayi. Upgrade karein.`,
+          code: 'MONTHLY_LIMIT',
         },
         { status: 402 }
       );
@@ -103,6 +117,14 @@ export async function POST(request) {
         { status: 500 }
       );
     }
+
+    // Count these reels for the monthly limit (kept after the reel rows are cleaned up)
+    await recordUsage(
+      supabase,
+      account.ig_user_id,
+      'reel',
+      (data || []).map((p) => p.id)
+    );
 
     return NextResponse.json({ success: true, posts: data || [] });
   } catch (err) {
