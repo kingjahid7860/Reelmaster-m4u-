@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAccount, readJson } from '@/lib/auth';
 import { removeReelFiles } from '@/lib/supabase';
+import { removeUsage } from '@/lib/plan';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,6 +42,9 @@ export async function POST(request) {
         { status: 409 }
       );
     }
+
+    // A reel that never went live does not count for the monthly limit
+    await removeUsage(supabase, { kind: 'reel', refIds: [post.id] });
 
     if (post.storage_path && !post.storage_deleted) {
       await removeReelFiles([post.storage_path]);
