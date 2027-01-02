@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAccount, readJson } from '@/lib/auth';
 import { getPlanInfo, getStorageUsage } from '@/lib/plan';
 import { getSettings } from '@/lib/settings';
+import { reelsBucket, usingSeparateStorage } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,19 +52,22 @@ export async function POST(request) {
     const ext = (String(fileName).split('.').pop() || 'mp4').replace(/[^a-zA-Z0-9]/g, '').slice(0, 5) || 'mp4';
     const path = `${account.ig_user_id}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext.toLowerCase()}`;
 
-    const { data, error } = await supabase.storage.from('reels').createSignedUploadUrl(path);
+    const bucket = reelsBucket();
+    const { data, error } = await bucket.createSignedUploadUrl(path);
     if (error || !data?.signedUrl) {
       return NextResponse.json(
         {
           error:
             (error?.message || 'Could not create upload URL.') +
-            ' Check that the "reels" storage bucket exists (run supabase/schema.sql).',
+            (usingSeparateStorage()
+              ? ' Check that the "reels" bucket exists in your NEW (storage) Supabase project (run supabase/new-storage.sql there).'
+              : ' Check that the "reels" storage bucket exists (run supabase/schema.sql).'),
         },
         { status: 500 }
       );
     }
 
-    const { data: pub } = supabase.storage.from('reels').getPublicUrl(path);
+    const { data: pub } = bucket.getPublicUrl(path);
 
     return NextResponse.json({
       signedUrl: data.signedUrl,
