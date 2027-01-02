@@ -14,6 +14,8 @@ import {
   CheckCircle2,
   X,
   Sparkles,
+  Bot,
+  Stamp,
 } from 'lucide-react';
 
 /** Three-dot menu in the top-right corner: Install app, Premium, links and Logout. */
@@ -128,6 +130,18 @@ export default function HeaderMenu({ email, plan, hasAccount, onLogout, onRefres
           </div>
 
           <div className="p-1">
+            {hasAccount && (
+              <Link href="/comment-automation" onClick={() => setOpen(false)} className={itemCls}>
+                <Bot className="h-4 w-4 text-pink-400" />
+                <span className="flex-1">Comment-to-DM Automation</span>
+              </Link>
+            )}
+            {hasAccount && (
+              <Link href="/brand-studio" onClick={() => setOpen(false)} className={itemCls}>
+                <Stamp className="h-4 w-4 text-orange-300" />
+                <span className="flex-1">Logo Branding Studio</span>
+              </Link>
+            )}
             {hasAccount && (
               <Link href="/premium" onClick={() => setOpen(false)} className={itemCls}>
                 <Crown className="h-4 w-4 text-amber-400" />
