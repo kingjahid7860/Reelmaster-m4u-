@@ -5,7 +5,7 @@ import { getPlanInfo, POST_RETENTION_DAYS } from '@/lib/plan';
 export const dynamic = 'force-dynamic';
 
 // Adds reels to the background publishing queue.
-// Body: { items: [{ videoUrl, storagePath, fileSize, caption, thumbOffsetMs, scheduledAt }] }
+// Body: { items: [{ videoUrl, storagePath, fileSize, caption, firstComment, thumbOffsetMs, scheduledAt }] }
 export async function POST(request) {
   try {
     const { account, supabase, errorResponse } = await requireAccount();
@@ -19,13 +19,13 @@ export async function POST(request) {
     }
 
     const plan = await getPlanInfo(supabase, account);
-    if (!plan.premium && items.length > plan.remainingToday) {
+    if (plan.remainingToday !== null && items.length > plan.remainingToday) {
       return NextResponse.json(
         {
           error:
             plan.remainingToday > 0
-              ? `Free plan: only ${plan.remainingToday} more reel(s) allowed today. Upgrade to Premium for unlimited.`
-              : `Free plan limit reached (${plan.dailyLimit} reels/day). Upgrade to Premium for unlimited reels.`,
+              ? `${plan.planName} plan: only ${plan.remainingToday} more reel(s) allowed today. Upgrade your plan for more.`
+              : `${plan.planName} plan limit reached (${plan.dailyLimit} reels/day). Upgrade your plan for more reels.`,
           code: 'DAILY_LIMIT',
         },
         { status: 402 }
@@ -66,6 +66,7 @@ export async function POST(request) {
       }
 
       const thumb = Number(item.thumbOffsetMs);
+      const firstComment = String(item.firstComment || '').trim().slice(0, 2200);
 
       rows.push({
         ig_user_id: account.ig_user_id,
@@ -75,6 +76,7 @@ export async function POST(request) {
         file_size: storagePath ? Number(item.fileSize) || 0 : 0,
         storage_deleted: false,
         thumb_offset_ms: Number.isFinite(thumb) && thumb > 0 ? Math.round(thumb) : null,
+        ...(firstComment ? { first_comment: firstComment } : {}),
         status: 'queued',
         scheduled_at: scheduledAt.toISOString(),
         expires_at: new Date(
@@ -91,7 +93,13 @@ export async function POST(request) {
 
     if (error) {
       return NextResponse.json(
-        { error: error.message + ' (Run supabase/schema.sql in Supabase SQL Editor.)' },
+        {
+          error:
+            error.message +
+            (/first_comment/.test(error.message)
+              ? ' (Run supabase/pro.sql in the Supabase SQL Editor.)'
+              : ' (Run supabase/schema.sql in Supabase SQL Editor.)'),
+        },
         { status: 500 }
       );
     }
