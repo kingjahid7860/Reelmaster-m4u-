@@ -307,9 +307,13 @@ export default function PremiumPage() {
             ) : (
               <section className="rounded-2xl border border-pink-500/30 bg-gradient-to-br from-pink-500/10 via-zinc-900/60 to-orange-500/10 p-4">
                 <p className="text-sm font-semibold">
-                  Free plan — {plan?.usedToday || 0}/{plan?.dailyLimit || 0} reels used today
+                  Free plan — {plan?.usedThisMonth || 0}/{plan?.monthlyReelLimit ?? 5} reels used this month
                 </p>
-                <p className="mt-1 text-xs text-zinc-400">Premium लेकर ज़्यादा reels, scheduling और auto-retry पाएँ।</p>
+                <p className="mt-1 text-xs text-zinc-400">
+                  Free: {plan?.monthlyReelLimit ?? 5} reels/month · Comment-to-DM {plan?.features?.automationLimit ?? 2} reels (trial) ·{' '}
+                  {plan?.features?.logoVideoLimit ?? 3} logo videos (watermark ke saath). Premium लेकर ज़्यादा reels, live insights,
+                  watermark-free logo videos और ज़्यादा Comment-to-DM पाएँ।
+                </p>
               </section>
             )}
 
@@ -339,7 +343,19 @@ export default function PremiumPage() {
                       <p className="mt-0.5 text-zinc-300">
                         {rupees(p.priceInr)}/{daysText(p.days)}
                       </p>
-                      <p className="text-zinc-500">{p.dailyLimit ? `${p.dailyLimit} reels/day` : 'Unlimited reels'}</p>
+                      <p className="text-zinc-500">
+                        {p.monthlyReelLimit === null || p.monthlyReelLimit === undefined ? 'Unlimited reels' : `${p.monthlyReelLimit} reels/month`}
+                        {p.dailyLimit ? ` · max ${p.dailyLimit}/day` : ''}
+                      </p>
+                      <p className="text-zinc-500">
+                        Comment-to-DM:{' '}
+                        {p.automationLimit === null || p.automationLimit === undefined ? 'Unlimited' : `${p.automationLimit} reels/month`}
+                      </p>
+                      <p className="text-zinc-500">
+                        Logo videos:{' '}
+                        {p.logoVideoLimit === null || p.logoVideoLimit === undefined ? 'Unlimited' : `${p.logoVideoLimit}/month`} (no watermark)
+                      </p>
+                      <p className="text-zinc-500">Live insights</p>
                       {p.introAvailable && (
                         <p className="mt-1 font-semibold text-emerald-400">
                           First {daysText(p.introDays)} {rupees(p.introPriceInr)}
