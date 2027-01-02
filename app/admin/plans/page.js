@@ -4,7 +4,22 @@ import { useCallback, useEffect, useState } from 'react';
 import { Plus, Save, Trash2 } from 'lucide-react';
 import { adminApi, PageTitle, Card, Btn, Input, Notice, Loading, inr } from '@/components/admin/ui';
 
-const EMPTY = { name: '', price_inr: 199, days: 30, daily_limit: '', intro_price_inr: 10, intro_days: 30, sort: 0, active: true };
+const lim = (v) => (v === null || v === undefined || v === '' ? 'Unlimited' : `${v}/month`);
+
+const EMPTY = {
+  name: '',
+  price_inr: 199,
+  days: 30,
+  daily_limit: '',
+  intro_price_inr: 10,
+  intro_days: 30,
+  sort: 0,
+  active: true,
+  tier: 'basic',
+  monthly_reel_limit: 30,
+  automation_limit: 50,
+  logo_video_limit: 30,
+};
 
 function PlanForm({ value, onSave, saving, submitLabel }) {
   const [f, setF] = useState(value);
@@ -45,6 +60,32 @@ function PlanForm({ value, onSave, saving, submitLabel }) {
         <Input type="number" value={f.intro_days ?? ''} onChange={set('intro_days')} className="mt-1" />
       </label>
       <label className="block">
+        <span className="text-xs font-semibold">Plan type</span>
+        <select
+          value={f.tier || 'pro'}
+          onChange={set('tier')}
+          className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm outline-none focus:border-pink-500"
+        >
+          <option value="basic">Basic</option>
+          <option value="pro">Pro</option>
+        </select>
+      </label>
+      <label className="block">
+        <span className="text-xs font-semibold">Reels / month</span>
+        <Input type="number" value={f.monthly_reel_limit ?? ''} onChange={set('monthly_reel_limit')} placeholder="empty = unlimited" className="mt-1" />
+        <span className="text-[11px] text-zinc-500">Basic 30 · Pro empty</span>
+      </label>
+      <label className="block">
+        <span className="text-xs font-semibold">Comment-DM reels / month</span>
+        <Input type="number" value={f.automation_limit ?? ''} onChange={set('automation_limit')} placeholder="empty = unlimited" className="mt-1" />
+        <span className="text-[11px] text-zinc-500">Basic 50 · Pro empty</span>
+      </label>
+      <label className="block">
+        <span className="text-xs font-semibold">Logo videos / month (no watermark)</span>
+        <Input type="number" value={f.logo_video_limit ?? ''} onChange={set('logo_video_limit')} placeholder="empty = unlimited" className="mt-1" />
+        <span className="text-[11px] text-zinc-500">Basic 30 · Pro empty</span>
+      </label>
+      <label className="block">
         <span className="text-xs font-semibold">Order</span>
         <Input type="number" value={f.sort ?? 0} onChange={set('sort')} className="mt-1" />
       </label>
@@ -52,6 +93,7 @@ function PlanForm({ value, onSave, saving, submitLabel }) {
         <input type="checkbox" checked={f.active !== false} onChange={(e) => setF((x) => ({ ...x, active: e.target.checked }))} className="accent-pink-500" />
         Show this plan on the website
       </label>
+
       <div className="flex items-end sm:col-span-2 sm:justify-end">
         <Btn type="submit" variant="primary" loading={saving}>
           <Save className="h-3.5 w-3.5" /> {submitLabel}
@@ -118,6 +160,10 @@ export default function AdminPlans() {
           <p className="text-sm text-zinc-300">
             {inr(p.price_inr)} every {p.days} days · {p.daily_limit ? `${p.daily_limit} reels/day` : 'Unlimited reels'}
             {p.intro_price_inr ? ` · Intro ${inr(p.intro_price_inr)} for ${p.intro_days} days` : ''}
+          </p>
+          <p className="mt-1 text-xs text-zinc-400">
+            <span className="font-semibold uppercase">{p.tier || 'pro'}</span> · Reels: {lim(p.monthly_reel_limit)} · Comment-DM:{' '}
+            {lim(p.automation_limit)} · Logo videos: {lim(p.logo_video_limit)}
           </p>
           <p className="mt-1 text-xs text-zinc-500">Active members: {p.members}</p>
           {editing === p.id && (
