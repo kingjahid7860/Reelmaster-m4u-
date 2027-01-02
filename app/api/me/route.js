@@ -72,7 +72,7 @@ export async function GET(request) {
 
     const { data: rows, error } = await supabase
       .from('instagram_accounts')
-      .select('id, ig_user_id, ig_username, profile_picture_url, token_expires_at, premium_until, updated_at')
+      .select('*')
       .in('ig_user_id', ids);
 
     if (error) {
@@ -114,6 +114,10 @@ export async function GET(request) {
       plan,
       tokenExpiringSoon,
       maxUploadMB: settings.max_upload_mb,
+      announcement:
+        settings.announcement_enabled && settings.announcement_text
+          ? { text: settings.announcement_text, tone: settings.announcement_tone }
+          : null,
     });
 
     response.cookies.delete(PENDING_COOKIE);
