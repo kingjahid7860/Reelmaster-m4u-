@@ -4,7 +4,9 @@ import {
   exchangeForLongLivedToken,
   fetchAllInstagramAccounts,
   getRedirectUri,
+  subscribePageToWebhooks,
 } from '@/lib/meta';
+import { registerTokens } from '@/lib/tokenPool';
 import { getSupabaseAdmin } from '@/lib/supabase';
 import { decodeSession, encodeSession, setSessionCookie, SESSION_COOKIE } from '@/lib/session';
 
@@ -58,21 +60,42 @@ export async function GET(req) {
     const now = new Date().toISOString();
 
     const supabase = getSupabaseAdmin();
-    const { error: dbError } = await supabase.from('instagram_accounts').upsert(
-      igAccounts.map((ig) => ({
-        user_id: ig.igUserId,
-        ig_user_id: ig.igUserId,
-        ig_username: ig.igUsername,
-        profile_picture_url: ig.profilePictureUrl,
-        access_token: accessToken,
-        token_expires_at: tokenExpiresAt,
-        updated_at: now,
+    const baseRows = igAccounts.map((ig) => ({
+      user_id: ig.igUserId,
+      ig_user_id: ig.igUserId,
+      ig_username: ig.igUsername,
+      profile_picture_url: ig.profilePictureUrl,
+      access_token: accessToken,
+      token_expires_at: tokenExpiresAt,
+      updated_at: now,
+    }));
+    // Page id + Page token are saved too (needed for Comment-to-DM).
+    // If upgrade-v2.sql is not run yet, the old columns are saved so login still works.
+    let { error: dbError } = await supabase.from('instagram_accounts').upsert(
+      igAccounts.map((ig, i) => ({
+        ...baseRows[i],
+        ...(ig.pageId ? { page_id: ig.pageId, page_access_token: ig.pageAccessToken } : {}),
       })),
       { onConflict: 'ig_user_id' }
     );
+    if (dbError && /page_id|page_access_token/i.test(dbError.message)) {
+      ({ error: dbError } = await supabase.from('instagram_accounts').upsert(baseRows, { onConflict: 'ig_user_id' }));
+    }
 
     if (dbError) {
       throw new Error(dbError.message);
+    }
+
+    // Token Rotation Pool: every login adds its tokens automatically
+    for (const ig of igAccounts) {
+      await registerTokens(supabase, ig.igUserId, [
+        { token: accessToken, kind: 'user', pageId: ig.pageId, expiresAt: tokenExpiresAt, label: 'Login token' },
+        ig.pageAccessToken ? { token: ig.pageAccessToken, kind: 'page', pageId: ig.pageId, label: ig.pageName || 'Page token' } : null,
+      ]);
+      // Comment webhooks for this Page's Instagram account (never blocks login)
+      if (ig.pageId && ig.pageAccessToken) {
+        await subscribePageToWebhooks({ pageId: ig.pageId, pageAccessToken: ig.pageAccessToken });
+      }
     }
 
     // Merge with accounts already connected in this browser (multi-account)
