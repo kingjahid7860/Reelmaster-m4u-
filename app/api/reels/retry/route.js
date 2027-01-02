@@ -42,10 +42,10 @@ export async function POST(request) {
     }
 
     const plan = await getPlanInfo(supabase, account);
-    if (!plan.premium && retryable.length > plan.remainingToday) {
+    if (plan.remainingToday !== null && retryable.length > plan.remainingToday) {
       return NextResponse.json(
         {
-          error: `Free plan: only ${plan.remainingToday} more reel(s) allowed today. Upgrade to Premium for unlimited.`,
+          error: `${plan.planName} plan: only ${plan.remainingToday} more reel(s) allowed today. Upgrade your plan for more.`,
           code: 'DAILY_LIMIT',
         },
         { status: 402 }
