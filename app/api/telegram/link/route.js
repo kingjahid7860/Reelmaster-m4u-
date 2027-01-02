@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { requireAccount, readJson } from '@/lib/auth';
-import { telegramConfigured, sendTelegram } from '@/lib/telegram';
+import { telegramConfigured, telegramBotUsername, telegramUsernameLooksWrong, sendTelegram } from '@/lib/telegram';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,7 +12,7 @@ export async function GET() {
   return NextResponse.json({
     available: telegramConfigured(),
     connected: Boolean(account.telegram_chat_id),
-    bot: process.env.TELEGRAM_BOT_USERNAME || null,
+    bot: telegramBotUsername() || null,
   });
 }
 
@@ -33,15 +33,31 @@ export async function POST(request) {
       const ok = await sendTelegram(account.telegram_chat_id, '🔔 Test alert from Reelmaster m4u. Alerts are working!');
       return ok
         ? NextResponse.json({ success: true })
-        : NextResponse.json({ error: 'Could not send. Connect Telegram again.' }, { status: 400 });
+        : NextResponse.json({ error: 'Could not send the test alert. Please connect Telegram again.' }, { status: 400 });
+    }
+
+    if (telegramUsernameLooksWrong()) {
+      return NextResponse.json(
+        { error: 'Telegram bot username is not set correctly by the admin. Please try again later.' },
+        { status: 400 }
+      );
     }
 
     // connect
+    const bot = telegramBotUsername();
     const code = crypto.randomBytes(12).toString('hex');
     await supabase.from('telegram_links').delete().eq('ig_user_id', account.ig_user_id);
     const { error } = await supabase.from('telegram_links').insert({ code, ig_user_id: account.ig_user_id });
-    if (error) return NextResponse.json({ error: `${error.message} (Run supabase/pro.sql.)` }, { status: 500 });
-    return NextResponse.json({ url: `https://t.me/${process.env.TELEGRAM_BOT_USERNAME}?start=${code}` });
+    if (error) {
+      return NextResponse.json(
+        { error: `Telegram is not ready yet: ${error.message} (admin: run the SQL setup in Supabase).` },
+        { status: 500 }
+      );
+    }
+    return NextResponse.json({
+      url: `https://t.me/${bot}?start=${code}`,
+      appUrl: `tg://resolve?domain=${bot}&start=${code}`,
+    });
   } catch (err) {
     return NextResponse.json({ error: err.message }, { status: 500 });
   }
