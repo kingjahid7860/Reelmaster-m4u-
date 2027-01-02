@@ -69,8 +69,17 @@ export default function AdminTools() {
         ) : (
           <div className="space-y-3 text-xs">
             <p>
-              Bot: <strong>@{tg.bot}</strong> · Connected users: <strong>{tg.connectedUsers}</strong>
+              Bot: <strong>@{tg.bot}</strong>
+              {tg.realBot && tg.realBot.toLowerCase() !== String(tg.bot || '').toLowerCase() && (
+                <span className="text-amber-500"> (token belongs to @{tg.realBot})</span>
+              )}{' '}
+              · Connected users: <strong>{tg.connectedUsers}</strong>
             </p>
+            {(tg.warnings || []).map((w) => (
+              <p key={w} className="rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-red-500">
+                ⚠ {w}
+              </p>
+            ))}
             <p className={tg.webhookUrl ? 'text-emerald-500' : 'text-amber-500'}>
               {tg.webhookUrl ? `Webhook: ${tg.webhookUrl}` : 'Webhook not connected yet — tap the button once.'}
             </p>
@@ -78,6 +87,10 @@ export default function AdminTools() {
             <Btn variant="primary" loading={busy === 'setup'} onClick={() => tgAction({ action: 'setup' }, 'setup')}>
               <Link2 className="h-3.5 w-3.5" /> Connect bot to website
             </Btn>
+            <p className="text-zinc-500">
+              Tap this once after every change of the bot token or website address. Then users can tap “Connect Telegram” on the
+              website and press “Start” in Telegram.
+            </p>
             <div className="border-t border-zinc-800 pt-3">
               <p className="mb-1 font-semibold">Message all connected users</p>
               <textarea
