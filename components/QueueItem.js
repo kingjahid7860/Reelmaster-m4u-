@@ -22,7 +22,7 @@ const STATUS_STYLE = {
 function statusText(item) {
   switch (item.status) {
     case 'uploading':
-      return `Uploading video… ${item.progress || 0}%`;
+      return `${item.note || 'Uploading video…'} ${item.progress || 0}%`;
     case 'waiting':
       return 'Waiting for storage space…';
     case 'queued':
@@ -293,3 +293,6 @@ export default function QueueItem({
     </div>
   );
 }
+```[span_0](start_span)[span_0](end_span)
+
+ये तीनों GitHub में डाल लो, फिर **"next"** लिख देना!
