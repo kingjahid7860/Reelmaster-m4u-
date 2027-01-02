@@ -15,7 +15,6 @@ import {
   BarChart3,
   Layers,
   Crown,
-  LogOut,
 } from 'lucide-react';
 import Uploader from '@/components/Uploader';
 import PostsList from '@/components/PostsList';
@@ -24,7 +23,7 @@ import PremiumCard from '@/components/PremiumCard';
 import ExtrasPanel, { AnnouncementBar, useReferralClaim } from '@/components/ExtrasPanel';
 import AccountSwitcher from '@/components/AccountSwitcher';
 import AuthScreen, { NewPasswordModal } from '@/components/AuthScreen';
-import InstallButton from '@/components/InstallButton';
+import HeaderMenu from '@/components/HeaderMenu';
 import { api, formatNum } from '@/lib/client';
 import { getBrowserSupabase } from '@/lib/supabaseBrowser';
 
@@ -268,9 +267,13 @@ export default function HomePage() {
               <h1 className="flex min-w-0 items-center gap-1.5 text-base font-bold tracking-tight">
                 <span className="truncate">Reelmaster m4u</span>
                 {plan?.premium && (
-                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                  <Link
+                    href="/premium"
+                    title="Premium active"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white shadow-md shadow-amber-500/30"
+                  >
                     <Crown className="h-3 w-3" /> PRO
-                  </span>
+                  </Link>
                 )}
               </h1>
               <p className="hidden text-xs text-zinc-400 sm:block">Bulk Instagram Reels Publisher</p>
@@ -278,7 +281,6 @@ export default function HomePage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <InstallButton />
             {account ? (
               <AccountSwitcher
                 account={account}
@@ -295,16 +297,13 @@ export default function HomePage() {
                 Connect
               </a>
             )}
-            <button
-              type="button"
-              onClick={signOut}
-              title={`Logout ${authUser.email || ''}`}
-              aria-label="Logout"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-zinc-800 bg-zinc-900 px-2 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Logout</span>
-            </button>
+            <HeaderMenu
+              email={authUser.email}
+              plan={plan}
+              hasAccount={Boolean(account)}
+              onLogout={signOut}
+              onRefresh={account ? refreshStats : null}
+            />
           </div>
         </div>
       </header>
