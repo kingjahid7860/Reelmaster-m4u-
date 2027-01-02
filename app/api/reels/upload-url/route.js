@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireAccount, readJson } from '@/lib/auth';
-import { getPlanInfo, getStorageUsage } from '@/lib/plan';
+import { getPlanInfo, getStorageUsage, getLogoQuota } from '@/lib/plan';
 import { getSettings } from '@/lib/settings';
 import { reelsBucket, usingSeparateStorage, REELS_BUCKET } from '@/lib/supabase';
 
@@ -13,7 +13,8 @@ export async function POST(request) {
     const { account, supabase, errorResponse } = await requireAccount();
     if (errorResponse) return errorResponse;
 
-    const { fileName = 'reel.mp4', fileSize = 0 } = await readJson(request);
+    // purpose: 'reel' (normal upload) | 'logo' (video sent to the Logo Branding API, not posted yet)
+    const { fileName = 'reel.mp4', fileSize = 0, purpose = 'reel' } = await readJson(request);
     const size = Number(fileSize) || 0;
     const { max_upload_mb: MAX_UPLOAD_MB } = await getSettings(supabase);
 
@@ -27,15 +28,34 @@ export async function POST(request) {
       );
     }
 
-    const plan = await getPlanInfo(supabase, account);
-    if (plan.remainingToday !== null && plan.remainingToday <= 0) {
-      return NextResponse.json(
-        {
-          error: `${plan.planName} plan limit reached (${plan.dailyLimit} reels/day). Upgrade your plan for more reels.`,
-          code: 'DAILY_LIMIT',
-        },
-        { status: 402 }
-      );
+    if (purpose === 'logo') {
+      const quota = await getLogoQuota(supabase, account);
+      if (quota.remaining !== null && quota.remaining <= 0) {
+        return NextResponse.json(
+          { error: `Is mahine ke ${quota.limit} logo videos poore ho gaye. Zyada ke liye plan upgrade karein.`, code: 'LOGO_LIMIT' },
+          { status: 402 }
+        );
+      }
+    } else {
+      const plan = await getPlanInfo(supabase, account);
+      if (plan.remainingToday !== null && plan.remainingToday <= 0) {
+        return NextResponse.json(
+          {
+            error: `${plan.planName} plan limit reached (${plan.dailyLimit} reels/day). Upgrade your plan for more reels.`,
+            code: 'DAILY_LIMIT',
+          },
+          { status: 402 }
+        );
+      }
+      if (plan.remainingThisMonth !== null && plan.remainingThisMonth <= 0) {
+        return NextResponse.json(
+          {
+            error: `${plan.planName} plan: is mahine ki ${plan.monthlyReelLimit} reels ki limit poori ho gayi. Upgrade karein.`,
+            code: 'MONTHLY_LIMIT',
+          },
+          { status: 402 }
+        );
+      }
     }
 
     const storage = await getStorageUsage(supabase);
