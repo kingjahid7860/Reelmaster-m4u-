@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin, readBody, logAdmin } from '@/lib/adminAuth';
 import { POST_RETENTION_DAYS } from '@/lib/plan';
+import { removeReelFiles } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 
@@ -63,7 +64,7 @@ export async function POST(request) {
       const ok = (posts || []).filter((p) => !['processing', 'publishing'].includes(p.status));
       skipped = (posts || []).length - ok.length;
       const paths = ok.filter((p) => p.storage_path && !p.storage_deleted).map((p) => p.storage_path);
-      if (paths.length) await supabase.storage.from('reels').remove(paths);
+      if (paths.length) await removeReelFiles(paths);
       if (ok.length) {
         const { error: e } = await supabase.from('posts').delete().in('id', ok.map((p) => p.id));
         if (e) throw new Error(e.message);
