@@ -318,6 +318,17 @@ export default function Uploader({ plan, storage, maxUploadMB, posts, onQueued, 
       return;
     }
 
+    if (plan && plan.remainingThisMonth !== null && plan.remainingThisMonth !== undefined && targets.length > plan.remainingThisMonth) {
+      onMessage({
+        type: 'error',
+        text:
+          plan.remainingThisMonth > 0
+            ? `${plan.planName || 'Free'} plan में इस महीने सिर्फ ${plan.remainingThisMonth} और reel(s) बची हैं। Plan upgrade करें या कम रील्स चुनें।`
+            : `${plan.planName || 'Free'} plan की इस महीने की ${plan.monthlyReelLimit} reels की limit पूरी हो गई। Premium लें।`,
+      });
+      return;
+    }
+
     setRunning(true);
     onMessage(null);
     let wakeLock = await keepScreenOn();
