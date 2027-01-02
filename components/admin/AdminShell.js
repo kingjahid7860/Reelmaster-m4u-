@@ -20,6 +20,7 @@ import {
   Ticket,
   Sparkles,
   Wrench,
+  QrCode,
 } from 'lucide-react';
 import { getSupabasePublic } from '@/lib/supabase';
 import { adminApi } from '@/components/admin/ui';
@@ -29,6 +30,7 @@ const NAV = [
   { href: '/admin/users', label: 'Users', icon: Users },
   { href: '/admin/reels', label: 'Reels', icon: Video },
   { href: '/admin/payments', label: 'Payments', icon: IndianRupee },
+  { href: '/admin/upi', label: 'UPI / QR', icon: QrCode },
   { href: '/admin/plans', label: 'Plans', icon: Crown },
   { href: '/admin/coupons', label: 'Coupons', icon: Ticket },
   { href: '/admin/captions', label: 'Captions', icon: Sparkles },
