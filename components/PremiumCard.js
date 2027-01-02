@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { Crown, Loader2, Sparkles, Check } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Crown, Loader2, Sparkles, Check, Tag, RefreshCw } from 'lucide-react';
 import { api } from '@/lib/client';
 
 function loadRazorpay() {
@@ -15,41 +15,45 @@ function loadRazorpay() {
   });
 }
 
-const PERKS = [
-  'Unlimited reels every day (Free = limited per day)',
-  'Unlimited scheduled reels & retries',
-];
+const daysText = (d) => (Number(d) === 30 ? 'month' : Number(d) === 365 ? 'year' : `${d} days`);
 
 export default function PremiumCard({ plan, onUpgraded, onMessage }) {
   const [loading, setLoading] = useState(false);
+  const [planId, setPlanId] = useState('');
+  const [coupon, setCoupon] = useState('');
+  const [quote, setQuote] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  const plans = plan?.plans || [];
+  const selected = plans.find((p) => p.id === planId) || plans[0] || null;
+  const autopay = plan?.billingMode === 'autopay';
+
+  useEffect(() => {
+    if (!planId && plans[0]) setPlanId(plans[0].id);
+  }, [plans, planId]);
+
+  useEffect(() => {
+    setQuote(null);
+  }, [planId]);
 
   if (!plan) return null;
 
-  if (plan.premium) {
-    return (
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-pink-500/10 to-orange-500/10 p-4">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500">
-            <Crown className="h-5 w-5 text-white" />
-          </div>
-          <div>
-            <p className="text-sm font-semibold">Premium active</p>
-            <p className="text-xs text-zinc-400">
-              Unlimited reels until {new Date(plan.premiumUntil).toLocaleDateString()}
-            </p>
-          </div>
-        </div>
-        {plan.paymentsEnabled && (
-          <button
-            onClick={upgrade}
-            disabled={loading}
-            className="rounded-lg border border-amber-500/40 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/10 disabled:opacity-50"
-          >
-            {loading ? 'Opening…' : `Extend ${plan.premiumDays} days`}
-          </button>
-        )}
-      </section>
-    );
+  async function applyCoupon() {
+    if (!coupon.trim() || !selected) return;
+    setChecking(true);
+    const { ok, data } = await api('/api/billing/quote', {
+      method: 'POST',
+      body: JSON.stringify({ planId: selected.id, coupon: coupon.trim() }),
+    });
+    setChecking(false);
+    if (!ok) {
+      setQuote(null);
+      onMessage?.({ type: 'error', text: data.error });
+      return;
+    }
+    setQuote(data);
+    onMessage?.({ type: 'success', text: `Coupon लग गया! ₹${data.discountInr} की छूट।` });
   }
 
   async function upgrade() {
@@ -62,16 +66,15 @@ export default function PremiumCard({ plan, onUpgraded, onMessage }) {
       const ok = await loadRazorpay();
       if (!ok) throw new Error('Could not load Razorpay. Check your internet connection.');
 
-      const { ok: created, data } = await api('/api/billing/order', { method: 'POST' });
+      const { ok: created, data } = await api('/api/billing/order', {
+        method: 'POST',
+        body: JSON.stringify({ planId: selected?.id, coupon: quote?.couponCode || '' }),
+      });
       if (!created) throw new Error(data.error);
 
-      const rzp = new window.Razorpay({
+      const options = {
         key: data.keyId,
-        amount: data.amount,
-        currency: data.currency,
-        order_id: data.orderId,
         name: 'Reelmaster m4u',
-        description: `Premium — ${data.days} days`,
         notes: { instagram: data.username },
         theme: { color: '#ec4899' },
         handler: async (response) => {
@@ -80,14 +83,30 @@ export default function PremiumCard({ plan, onUpgraded, onMessage }) {
             body: JSON.stringify(response),
           });
           if (verified) {
-            onMessage?.({ type: 'success', text: '🎉 Premium activated! Enjoy unlimited reels.' });
+            onMessage?.({
+              type: 'success',
+              text: v.autopay
+                ? `🎉 Premium activated! AutoPay on – next ₹${data.regularInr} अपने आप कटेगा।`
+                : '🎉 Premium activated!',
+            });
             onUpgraded?.();
           } else {
             onMessage?.({ type: 'error', text: v.error || 'Payment verification failed.' });
           }
         },
         modal: { ondismiss: () => setLoading(false) },
-      });
+      };
+      if (data.mode === 'subscription') {
+        options.subscription_id = data.subscriptionId;
+        options.description = `${data.planName}: ₹${data.firstInr} now, then ₹${data.regularInr}/${daysText(data.regularDays)}`;
+      } else {
+        options.order_id = data.orderId;
+        options.amount = data.amount;
+        options.currency = data.currency;
+        options.description = `${data.planName} — ${data.days} days`;
+      }
+
+      const rzp = new window.Razorpay(options);
       rzp.on('payment.failed', (r) => {
         onMessage?.({ type: 'error', text: r?.error?.description || 'Payment failed.' });
       });
@@ -99,39 +118,160 @@ export default function PremiumCard({ plan, onUpgraded, onMessage }) {
     }
   }
 
+  async function stopAutopay() {
+    if (!confirm('AutoPay बंद करें? Premium अपनी end date तक चलता रहेगा।')) return;
+    setCancelling(true);
+    const { ok, data } = await api('/api/billing/cancel', { method: 'POST' });
+    setCancelling(false);
+    if (!ok) return onMessage?.({ type: 'error', text: data.error });
+    onMessage?.({ type: 'success', text: 'AutoPay बंद हो गया।' });
+    onUpgraded?.();
+  }
+
+  // Price shown on the button
+  const firstInr = quote?.firstInr ?? (selected?.introAvailable ? selected.introPriceInr : selected?.priceInr);
+  const firstDays = quote?.firstDays ?? (selected?.introAvailable ? selected.introDays : selected?.days);
+  const showIntro = selected?.introAvailable || quote?.introApplied;
+
+  const planPicker = plans.length > 1 && (
+    <div className="mt-3 grid gap-2 sm:grid-cols-3">
+      {plans.map((p) => (
+        <button
+          key={p.id}
+          type="button"
+          onClick={() => setPlanId(p.id)}
+          className={`rounded-xl border p-3 text-left text-xs ${
+            selected?.id === p.id ? 'border-pink-500 bg-pink-500/10' : 'border-zinc-700 hover:border-zinc-500'
+          }`}
+        >
+          <p className="text-sm font-semibold text-zinc-100">{p.name}</p>
+          <p className="mt-0.5 text-zinc-300">
+            ₹{p.priceInr}/{daysText(p.days)}
+          </p>
+          <p className="text-zinc-500">{p.dailyLimit ? `${p.dailyLimit} reels/day` : 'Unlimited reels'}</p>
+          {p.introAvailable && <p className="mt-1 font-semibold text-emerald-400">First {daysText(p.introDays)} ₹{p.introPriceInr}</p>}
+        </button>
+      ))}
+    </div>
+  );
+
+  const couponBox = (
+    <div className="mt-3 flex max-w-sm gap-2">
+      <div className="relative flex-1">
+        <Tag className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+        <input
+          value={coupon}
+          onChange={(e) => {
+            setCoupon(e.target.value.toUpperCase().slice(0, 30));
+            setQuote(null);
+          }}
+          placeholder="Coupon code"
+          className="w-full rounded-lg border border-zinc-700 bg-zinc-900 py-2 pl-8 pr-2 text-xs text-zinc-200"
+        />
+      </div>
+      <button
+        type="button"
+        onClick={applyCoupon}
+        disabled={checking || !coupon.trim()}
+        className="rounded-lg border border-zinc-700 px-3 text-xs text-zinc-300 hover:bg-zinc-800 disabled:opacity-50"
+      >
+        {checking ? '…' : 'Apply'}
+      </button>
+    </div>
+  );
+
+  const payButton = (label) => (
+    <button
+      onClick={upgrade}
+      disabled={loading || !selected}
+      className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 via-pink-500 to-orange-400 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-pink-500/20 hover:opacity-95 disabled:opacity-60"
+    >
+      {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Crown className="h-4 w-4" />}
+      {label}
+    </button>
+  );
+
+  if (plan.premium) {
+    return (
+      <section className="rounded-2xl border border-amber-500/30 bg-gradient-to-r from-amber-500/10 via-pink-500/10 to-orange-500/10 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500">
+              <Crown className="h-5 w-5 text-white" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold">{plan.planName || 'Premium'} active</p>
+              <p className="text-xs text-zinc-400">
+                {plan.dailyLimit ? `${plan.usedToday}/${plan.dailyLimit} reels today · ` : 'Unlimited reels · '}
+                till {new Date(plan.premiumUntil).toLocaleDateString()}
+              </p>
+              {plan.autopay && (
+                <p className="mt-0.5 flex items-center gap-1 text-[11px] text-emerald-400">
+                  <RefreshCw className="h-3 w-3" /> AutoPay on ({plan.autopay.status})
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {plan.autopay && (
+              <button
+                onClick={stopAutopay}
+                disabled={cancelling}
+                className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-400 hover:bg-zinc-800 disabled:opacity-50"
+              >
+                {cancelling ? 'Stopping…' : 'Stop AutoPay'}
+              </button>
+            )}
+            {plan.paymentsEnabled && !plan.autopay && selected && payButton(autopay ? `Turn on AutoPay ₹${firstInr}` : `Extend ₹${firstInr}/${firstDays}d`)}
+          </div>
+        </div>
+        {!plan.autopay && planPicker}
+      </section>
+    );
+  }
+
   const used = plan.usedToday || 0;
   const limit = plan.dailyLimit || 0;
   const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : 0;
 
   return (
     <section className="relative overflow-hidden rounded-2xl border border-pink-500/30 bg-gradient-to-br from-pink-500/10 via-zinc-900/60 to-orange-500/10 p-5">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 text-sm font-semibold">
             <Sparkles className="h-4 w-4 text-pink-400" /> Free plan — {used}/{limit} reels used today
           </p>
           <div className="mt-2 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-zinc-800">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-pink-500 to-orange-400 transition-all"
-              style={{ width: `${pct}%` }}
-            />
+            <div className="h-full rounded-full bg-gradient-to-r from-pink-500 to-orange-400 transition-all" style={{ width: `${pct}%` }} />
           </div>
           <ul className="mt-3 grid gap-1 text-xs text-zinc-400 sm:grid-cols-2">
-            {PERKS.map((p) => (
-              <li key={p} className="flex items-center gap-1.5">
-                <Check className="h-3.5 w-3.5 text-emerald-400" /> {p}
-              </li>
-            ))}
+            <li className="flex items-center gap-1.5">
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
+              {selected?.dailyLimit ? `${selected.dailyLimit} reels every day` : 'Unlimited reels every day'}
+            </li>
+            <li className="flex items-center gap-1.5">
+              <Check className="h-3.5 w-3.5 text-emerald-400" /> Scheduling, retries & auto first comment
+            </li>
           </ul>
+          {showIntro && selected && (
+            <p className="mt-3 text-xs font-semibold text-emerald-400">
+              🎁 Offer: पहला {daysText(firstDays)} सिर्फ ₹{firstInr}, फिर ₹{selected.priceInr}/{daysText(selected.days)}
+            </p>
+          )}
+          {autopay && (
+            <p className="mt-1 text-[11px] text-zinc-500">
+              AutoPay: UPI / card से हर {daysText(selected?.days || 30)} अपने आप renew। कभी भी “Stop AutoPay” से बंद करें।
+            </p>
+          )}
+          {planPicker}
+          {couponBox}
         </div>
-        <button
-          onClick={upgrade}
-          disabled={loading}
-          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 via-pink-500 to-orange-400 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-pink-500/20 hover:opacity-95 disabled:opacity-60"
-        >
-          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Crown className="h-4 w-4" />}
-          Go Premium — ₹{plan.priceInr}/{plan.premiumDays} days
-        </button>
+        {selected &&
+          payButton(
+            showIntro || quote
+              ? `Start — ₹${firstInr}${autopay ? ', then ₹' + selected.priceInr : ''}`
+              : `Go ${selected.name} — ₹${selected.priceInr}/${daysText(selected.days)}`
+          )}
       </div>
     </section>
   );
