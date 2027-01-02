@@ -29,7 +29,7 @@ export const viewport = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en" className="light" suppressHydrationWarning>
-      <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased">
+      <body className="min-h-screen w-full max-w-full overflow-x-hidden bg-zinc-950 text-zinc-100 antialiased">
         {children}
         <PwaRegister />
       </body>
