@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireAccount, readJson } from '@/lib/auth';
+import { removeReelFiles } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,7 +43,7 @@ export async function POST(request) {
     }
 
     if (post.storage_path && !post.storage_deleted) {
-      await supabase.storage.from('reels').remove([post.storage_path]);
+      await removeReelFiles([post.storage_path]);
     }
 
     return NextResponse.json({ success: true });
