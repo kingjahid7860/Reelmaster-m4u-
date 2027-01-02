@@ -686,4 +686,162 @@ export default function Uploader({ plan, storage, maxUploadMB, posts, onQueued, 
                 min={toLocalInputValue(Date.now() + 60 * 1000)}
                 disabled={running}
                 onChange={(e) => setScheduleAt(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-
+                className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-pink-500"
+              />
+            </label>
+          )}
+          <label className="block text-[11px] text-zinc-400">
+            Gap between reels
+            <select
+              value={gapMinutes}
+              disabled={running}
+              onChange={(e) => setGapMinutes(Number(e.target.value))}
+              className="mt-1 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-pink-500"
+            >
+              <option value={0}>No gap (one after another)</option>
+              <option value={5}>5 minutes</option>
+              <option value={15}>15 minutes</option>
+              <option value={30}>30 minutes</option>
+              <option value={60}>1 hour</option>
+              <option value={120}>2 hours</option>
+              <option value={240}>4 hours</option>
+              <option value={1440}>1 day</option>
+            </select>
+          </label>
+        </div>
+        {(timing === 'schedule' || gapMinutes > 0) && (
+          <p className="mt-2 text-[11px] text-zinc-500">
+            Scheduled reels page बंद होने पर भी server से publish होंगी (cron चालू होना चाहिए)।
+          </p>
+        )}
+      </div>
+
+      {/* Bulk caption edit */}
+      {queue.length > 1 && (
+        <div className="mb-3 flex flex-col gap-2 rounded-xl border border-dashed border-zinc-800 p-3 sm:flex-row sm:items-center">
+          <input
+            value={bulkCaption}
+            disabled={running}
+            onChange={(e) => setBulkCaption(e.target.value)}
+            placeholder="Bulk edit: एक caption सभी rows में डालें…"
+            className="min-w-0 flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-pink-500"
+          />
+          <div className="flex gap-2">
+            <button
+              onClick={applyBulkCaption}
+              disabled={running || !bulkCaption.trim()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-xs font-medium hover:bg-zinc-700 disabled:opacity-50"
+            >
+              <Wand2 className="h-3.5 w-3.5" /> Apply to all
+            </button>
+            <button
+              onClick={() =>
+                setQueue((prev) =>
+                  prev.map((i) => (i.status === 'idle' || (i.status === 'failed' && !i.postId) ? { ...i, caption: '' } : i))
+                )
+              }
+              disabled={running}
+              className="rounded-lg border border-zinc-700 px-3 py-2 text-xs text-zinc-400 hover:bg-zinc-800 disabled:opacity-50"
+            >
+              Clear row captions
+            </button>
+          </div>
+        </div>
+      )}
+
+      {queue.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-zinc-800 py-10 text-center text-xs text-zinc-500">
+          Tap <strong>Select From Gallery</strong> to choose up to {MAX_BATCH_SIZE} Reel videos at once.
+          <br />
+          <span className="text-[11px]">Best: MP4, 9:16, 3–90 seconds, under {maxUploadMB} MB.</span>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {queue.map((item, idx) => (
+            <QueueItem
+              key={item.id}
+              item={item}
+              index={idx}
+              total={queue.length}
+              locked={running}
+              captionPlaceholder={placeholder}
+              onChange={(field, value) => patchItem(item.id, { [field]: value })}
+              onRemove={() => removeRow(item.id)}
+              onMove={(dir) => moveRow(idx, dir)}
+              isDragOver={overIndex === idx && dragIndex !== idx}
+              copied={copiedId === item.id}
+              onCopy={async () => {
+                await navigator.clipboard.writeText(item.permalink).catch(() => null);
+                setCopiedId(item.id);
+                setTimeout(() => setCopiedId(''), 1500);
+              }}
+              dragHandlers={{
+                onDragStart: () => setDragIndex(idx),
+                onDragOver: (e) => {
+                  e.preventDefault();
+                  setOverIndex(idx);
+                },
+                onDrop: (e) => {
+                  e.preventDefault();
+                  dropRow(dragIndex, idx);
+                  setDragIndex(null);
+                  setOverIndex(null);
+                },
+                onDragEnd: () => {
+                  setDragIndex(null);
+                  setOverIndex(null);
+                },
+              }}
+            />
+          ))}
+        </div>
+      )}
+
+      {queue.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            onClick={publishAll}
+            disabled={running || (pendingCount === 0 && failedCount === 0)}
+            className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-pink-500 to-orange-400 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-pink-500/20 hover:opacity-95 disabled:opacity-60"
+          >
+            {running ? <Loader2 className="h-4 w-4 animate-spin" /> : timing === 'schedule' ? <CalendarClock className="h-4 w-4" /> : <Upload className="h-4 w-4" />}
+            {running
+              ? 'Uploading…'
+              : failedCount > 0 && pendingCount === failedCount
+              ? `Retry Failed (${failedCount})`
+              : timing === 'schedule'
+              ? 'Schedule All Reels'
+              : 'Publish All Reels'}
+          </button>
+          {finishedCount > 0 && !running && (
+            <button
+              onClick={clearFinished}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 px-3 py-2.5 text-xs font-medium text-zinc-300 hover:bg-zinc-800"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Clear sent ({finishedCount})
+            </button>
+          )}
+          {!running && (
+            <button
+              onClick={clearAll}
+              className="rounded-xl px-3 py-2.5 text-xs text-zinc-500 hover:text-red-400"
+            >
+              Clear all
+            </button>
+          )}
+        </div>
+      )}
+      {queue.some((i) => ['queued', 'processing'].includes(i.status)) && (
+        <p className="mt-3 text-[11px] text-zinc-500">
+          ✅ Upload complete. Publishing Instagram पर background में हो रहा है — इस page को खुला रखने पर
+          जल्दी होगा।
+        </p>
+      )}
+      {running && (
+        <p className="mt-3 text-[11px] text-amber-300">
+          ⏳ Upload चल रहा है — screen on रखें और यह page बंद न करें। Internet जाने पर upload अपने आप वहीं से आगे बढ़ेगा।
+        </p>
+      )}
+    </section>
+  );
+}
