@@ -5,11 +5,8 @@ import Link from 'next/link';
 import {
   AlertCircle,
   CheckCircle2,
-  Eye,
-  Heart,
   Instagram,
   Loader2,
-  MessageCircle,
   X,
   CalendarClock,
   BarChart3,
@@ -19,12 +16,13 @@ import {
 import Uploader from '@/components/Uploader';
 import PostsList from '@/components/PostsList';
 import Analytics from '@/components/Analytics';
+import LiveDashboard from '@/components/LiveDashboard';
 import PremiumCard from '@/components/PremiumCard';
 import ExtrasPanel, { AnnouncementBar, useReferralClaim } from '@/components/ExtrasPanel';
 import AccountSwitcher from '@/components/AccountSwitcher';
 import AuthScreen, { NewPasswordModal } from '@/components/AuthScreen';
 import HeaderMenu from '@/components/HeaderMenu';
-import { api, formatNum } from '@/lib/client';
+import { api } from '@/lib/client';
 import { getBrowserSupabase } from '@/lib/supabaseBrowser';
 
 function hasActiveWork(posts) {
@@ -250,11 +248,6 @@ export default function HomePage() {
     return <AuthScreen initialMessage={authMessage} />;
   }
 
-  const published = posts.filter((p) => p.status === 'published');
-  const totalViews = published.reduce((s, p) => s + Number(p.views_count || 0), 0);
-  const totalLikes = published.reduce((s, p) => s + Number(p.likes_count || 0), 0);
-  const totalComments = published.reduce((s, p) => s + Number(p.comments_count || 0), 0);
-
   return (
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-zinc-950 text-zinc-100">
       <header className="sticky top-0 z-30 border-b border-zinc-800 bg-zinc-950/90 backdrop-blur pt-[env(safe-area-inset-top)]">
@@ -398,30 +391,7 @@ export default function HomePage() {
               </div>
             )}
 
-            <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="col-span-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:col-span-1">
-                <p className="text-xs text-zinc-400">Connected Account</p>
-                <p className="mt-1 truncate text-base font-semibold text-pink-400">@{account.ig_username}</p>
-              </div>
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">
-                <p className="flex items-center gap-1 text-xs text-zinc-400">
-                  <Eye className="h-3.5 w-3.5" /> App Views
-                </p>
-                <p className="mt-1 text-xl font-bold">{formatNum(totalViews)}</p>
-              </div>
-              <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4">
-                <p className="flex items-center gap-1 text-xs text-zinc-400">
-                  <Heart className="h-3.5 w-3.5 text-pink-400" /> App Likes
-                </p>
-                <p className="mt-1 text-xl font-bold">{formatNum(totalLikes)}</p>
-              </div>
-              <div className="col-span-2 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-4 sm:col-span-1">
-                <p className="flex items-center gap-1 text-xs text-zinc-400">
-                  <MessageCircle className="h-3.5 w-3.5 text-sky-400" /> App Comments
-                </p>
-                <p className="mt-1 text-xl font-bold">{formatNum(totalComments)}</p>
-              </div>
-            </section>
+            <LiveDashboard account={account} posts={posts} plan={plan} />
 
             <AnnouncementBar announcement={me.announcement} />
 
