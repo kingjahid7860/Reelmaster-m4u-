@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAccount, readJson } from '@/lib/auth';
 import { getPlanInfo, POST_RETENTION_DAYS } from '@/lib/plan';
+import { resolveFailedJobs } from '@/lib/failedJobs';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,6 +73,12 @@ export async function POST(request) {
       .eq('status', 'failed');
 
     if (updErr) return NextResponse.json({ error: updErr.message }, { status: 500 });
+
+    // Manual retry starts a fresh round – old auto-retry jobs for these reels are removed
+    await resolveFailedJobs(
+      'reel_upload',
+      retryable.map((p) => p.id)
+    );
 
     return NextResponse.json({ success: true, retried: retryable.length, skipped: notRetryable });
   } catch (err) {
