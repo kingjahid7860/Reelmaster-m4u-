@@ -190,6 +190,10 @@ export default function HomePage() {
 
   // Auto-hide success banners
   useEffect(() => {
+    if (banner && !banner.text) {
+      setBanner(null);
+      return undefined;
+    }
     if (banner?.type !== 'success') return undefined;
     const t = setTimeout(() => setBanner(null), 5000);
     return () => clearTimeout(t);
@@ -253,7 +257,7 @@ export default function HomePage() {
   const totalComments = published.reduce((s, p) => s + Number(p.comments_count || 0), 0);
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-zinc-950 text-zinc-100">
       <header className="sticky top-0 z-30 border-b border-zinc-800 bg-zinc-950/90 backdrop-blur pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -261,10 +265,10 @@ export default function HomePage() {
               <Instagram className="h-5 w-5 text-white" />
             </div>
             <div className="min-w-0">
-              <h1 className="flex items-center gap-1.5 truncate text-base font-bold tracking-tight">
-                Reelmaster m4u
+              <h1 className="flex min-w-0 items-center gap-1.5 text-base font-bold tracking-tight">
+                <span className="truncate">Reelmaster m4u</span>
                 {plan?.premium && (
-                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
                     <Crown className="h-3 w-3" /> PRO
                   </span>
                 )}
@@ -318,22 +322,30 @@ export default function HomePage() {
           Logged in as <span className="font-semibold text-zinc-300">{authUser.email}</span>
         </p>
         {banner && (
-          <div
-            className={`flex animate-fade-in items-start gap-2 rounded-xl border px-4 py-3 text-sm ${
-              banner.type === 'error'
-                ? 'border-red-500/30 bg-red-500/10 text-red-200'
-                : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-            }`}
-          >
-            {banner.type === 'error' ? (
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-            ) : (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-            )}
-            <span className="min-w-0 flex-1 break-words">{banner.text}</span>
-            <button onClick={() => setBanner(null)} className="opacity-70 hover:opacity-100" aria-label="Close">
-              <X className="h-4 w-4" />
-            </button>
+          <div className="pointer-events-none fixed inset-x-0 top-0 z-[60] flex justify-center px-3 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
+            <div
+              role={banner.type === 'error' ? 'alert' : 'status'}
+              className={`pointer-events-auto flex w-full max-w-md animate-fade-in items-start gap-2 rounded-xl px-4 py-3 text-sm font-medium text-white shadow-2xl ${
+                banner.type === 'error' ? 'bg-red-600 shadow-red-600/30' : 'bg-emerald-600 shadow-emerald-600/30'
+              }`}
+            >
+              {banner.type === 'error' ? (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              )}
+              <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                {banner.type === 'error' && <strong className="mr-1">Error:</strong>}
+                {banner.text}
+              </span>
+              <button
+                onClick={() => setBanner(null)}
+                className="-mr-1 shrink-0 rounded-md p-0.5 text-white/80 hover:bg-white/15 hover:text-white"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         )}
 
