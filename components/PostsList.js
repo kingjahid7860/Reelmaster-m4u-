@@ -12,6 +12,7 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
+  Trash2,
   X,
   Film,
 } from 'lucide-react';
@@ -60,7 +61,10 @@ export default function PostsList({ posts, syncing, onRefresh, onChanged, onMess
   }, [posts]);
 
   const visible = filter === 'all' ? posts : posts.filter((p) => groupOf(p) === filter);
-  const linkPosts = visible.filter((p) => p.permalink);
+  // Selectable rows: reels with a link, plus finished rows that can be deleted from history
+  const selectable = (p) => Boolean(p.permalink) || ['published', 'failed', 'cancelled'].includes(p.status);
+  const linkPosts = visible.filter(selectable);
+  const deletableSelected = posts.filter((p) => selected.includes(p.id) && ['published', 'failed', 'cancelled'].includes(p.status));
   const selectedLinks = posts
     .filter((p) => selected.includes(p.id) && p.permalink)
     .map((p, i) => `${i + 1}. ${p.permalink}`)
@@ -107,6 +111,25 @@ export default function PostsList({ posts, syncing, onRefresh, onChanged, onMess
     onChanged();
   }
 
+  async function deleteSelected() {
+    if (!deletableSelected.length) return;
+    const n = deletableSelected.length;
+    if (!confirm(`${n} reel(s) history se delete karein? (Instagram par reel rahegi, sirf yahan se link hatega)`)) return;
+    setBusyId('delete');
+    const { ok, data } = await api('/api/reels/delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids: deletableSelected.map((p) => p.id) }),
+    });
+    setBusyId('');
+    if (!ok) {
+      onMessage({ type: 'error', text: data.error });
+      return;
+    }
+    setSelected([]);
+    onMessage({ type: 'success', text: `${data.deleted} reel(s) history se delete ho gayi.` });
+    onChanged();
+  }
+
   async function cancel(id) {
     setBusyId(id);
     const { ok, data } = await api('/api/reels/cancel', { method: 'POST', body: JSON.stringify({ id }) });
@@ -121,7 +144,7 @@ export default function PostsList({ posts, syncing, onRefresh, onChanged, onMess
         <div>
           <h2 className="text-lg font-semibold">App-Uploaded Reels & Links (7 Days)</h2>
           <p className="text-xs text-zinc-400">
-            Links auto-delete after 7 days. Tick items to copy or share on WhatsApp.
+            Links auto-delete after 7 days. Tick items to copy, share on WhatsApp or delete from history.
           </p>
         </div>
         <button
@@ -176,6 +199,14 @@ export default function PostsList({ posts, syncing, onRefresh, onChanged, onMess
                 <Share2 className="h-3.5 w-3.5" />
                 Share / WhatsApp
               </button>
+              <button
+                onClick={deleteSelected}
+                disabled={!deletableSelected.length || busyId === 'delete'}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-40"
+              >
+                <Trash2 className={`h-3.5 w-3.5 ${busyId === 'delete' ? 'animate-pulse' : ''}`} />
+                Delete ({deletableSelected.length})
+              </button>
             </>
           )}
           {counts.failed > 0 && (
@@ -208,7 +239,7 @@ export default function PostsList({ posts, syncing, onRefresh, onChanged, onMess
                   <input
                     type="checkbox"
                     checked={selected.includes(post.id)}
-                    disabled={!post.permalink}
+                    disabled={!selectable(post)}
                     onChange={() => toggle(post.id)}
                     className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-pink-500 disabled:opacity-30"
                     aria-label="Select reel"
